@@ -49,6 +49,6 @@ jobs:
           version=$(node -p 'require("./TapeBar.spoon2/spoon.json").version')
           actual=$(TapeBar.spoon2/TapeBarHelper.app/Contents/MacOS/TapeBar --version)
           if [[ "$actual" != "TapeBar helper $version" ]]; then
-            echo "::error::The committed helper is '$actual', but the Spoon is $version. Run ./scripts/fetch-helper.sh and commit the helper."
+            echo "::error::The committed helper is '$actual', but the Spoon is $version. Run ./scripts/build.sh (local build) or ./scripts/fetch-helper.sh (GitHub build), then commit the helper."
             exit 1
           fi

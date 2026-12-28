@@ -26,16 +26,16 @@ Reload the config after each change, and do not rebuild while recording.
 
 ## Release
 
-The helper is committed, because Hammerspoon installs the Spoon exactly as it is in the repository. For a release, use the helper that GitHub Actions builds from the public source:
+The helper is committed, because Hammerspoon installs the Spoon exactly as it is in the repository. For a release, change the version in `init.js`, `spoon.json`, `Resources/Info.plist` and `main.swift` on a branch. Then choose where the helper comes from:
 
-1. On a branch, change the version in `init.js`, `spoon.json`, `Resources/Info.plist` and `main.swift`. Commit, push and open a pull request.
-2. CI builds and tests the helper. Its last check fails for now, because the committed helper still has the old version.
-3. Run `./scripts/fetch-helper.sh`. It needs the [GitHub CLI](https://cli.github.com). It downloads the helper built for your commit, verifies that this repository's workflow built it, and places it in `TapeBar.spoon2`.
-4. Test it on your Mac, commit the helper and push. CI should now pass.
+- **Built on your Mac:** run `./scripts/build.sh`, test the helper, and commit it together with its source.
+- **Built by GitHub:** commit the source, push and open a pull request. When CI has built the helper, run `./scripts/fetch-helper.sh`, test the helper, commit it and push. The script needs the [GitHub CLI](https://cli.github.com). It verifies that this repository's workflow built the helper for your commit. Until you commit the new helper, the last CI check fails, because the old one has the previous version.
+
+CI accepts either. Only a helper built by GitHub has a public record of where it was built.
 
 Hammerspoon only offers an update when the version in `spoon.json` changes.
 
-GitHub signs a record of where each helper was built. Anyone can check a helper that was fetched this way:
+GitHub signs a record of each helper it builds. Anyone can check a committed helper that came from GitHub:
 
 ```sh
 gh attestation verify TapeBar.spoon2/TapeBarHelper.app/Contents/MacOS/TapeBar --repo similegian/TapeBar
