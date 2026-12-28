@@ -124,6 +124,16 @@ Enable optional shortcuts under Preferences:
 | Control + Option + Command + R | Start / stop |
 | Control + Option + Command + P | Pause / resume |
 
+## Use it responsibly
+
+TapeBar is a general-purpose audio recorder. You are responsible for how you use it.
+
+- **Get consent before recording people.** Laws on recording calls and conversations differ between countries, states and territories, and some require everyone's agreement. Tell everyone and get a clear yes before you start. Sharing a recording may need separate permission.
+- **Respect copyright.** Record only what you own, have permission to record, or are allowed to record by law. Streaming services may also forbid recording in their terms. TapeBar does not bypass copy protection.
+- **Keep recordings safe.** They are saved as ordinary, unencrypted files on your Mac.
+
+This is general information, not legal advice.
+
 ## Further reading
 
 - [Recording guide and troubleshooting](docs/recording-guide.md) — microphones, call recording, permissions, compressed file sizes, filename variables and sound detection.
