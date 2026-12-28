@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.5.3
 
 - If the copy of an application you selected quits, TapeBar no longer records another copy that was already running, whether you start by hand or on a schedule. A scheduled recording that cannot start says why in the menu.
 - Pausing while an audio device has stopped delivering now saves the latest audio to a checkpoint within a few seconds, instead of leaving it at risk in a crash.
