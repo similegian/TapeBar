@@ -74,7 +74,7 @@ struct MicrophoneDevice {
     }
 }
 
-func makeMicrophoneCapture(uid: String?, event: @escaping ([String: Any]) -> Void) -> TimedCaptureSource {
+func makeMicrophoneCapture(uid: String?, event: @escaping ([String: Any]) -> Void) -> CaptureSource {
     if let uid { return SelectedMicrophoneCapture(uid: uid, event: event) }
     return DefaultMicrophoneCapture(event: event)
 }
@@ -86,7 +86,7 @@ func makeMicrophoneCapture(uid: String?, event: @escaping ([String: Any]) -> Voi
 /// in one aggregate device, which keeps reconfiguring and stopping itself while a
 /// Bluetooth headset (16 kHz microphone, 44.1 kHz playback) connects.
 /// Everything except the audio callback runs on the main queue.
-final class DefaultMicrophoneCapture: TimedCaptureSource {
+final class DefaultMicrophoneCapture: CaptureSource {
     private var input: SelectedMicrophoneCapture?
     private var device: MicrophoneDevice?
     private var seenDefault: AudioDeviceID?
@@ -101,10 +101,6 @@ final class DefaultMicrophoneCapture: TimedCaptureSource {
     init(event: @escaping ([String: Any]) -> Void) { self.event = event }
 
     private static func now() -> Double { Double(DispatchTime.now().uptimeNanoseconds) / 1e9 }
-
-    func start(handler: @escaping BufferHandler) throws {
-        try startTimed { buffer, _ in handler(buffer) }
-    }
 
     func startTimed(handler: @escaping TimedBufferHandler) throws {
         self.handler = handler
@@ -196,7 +192,7 @@ final class DefaultMicrophoneCapture: TimedCaptureSource {
 
 /// A dedicated input-only HAL audio unit for one device. The HAL unit's
 /// CurrentDevice is local to this capture, not the system input preference.
-final class SelectedMicrophoneCapture: TimedCaptureSource {
+final class SelectedMicrophoneCapture: CaptureSource {
     private var unit: AudioUnit?
     private var format: AVAudioFormat?
     private var handler: TimedBufferHandler?
@@ -218,10 +214,6 @@ final class SelectedMicrophoneCapture: TimedCaptureSource {
         self.uid = uid
         self.isDefault = isDefault
         self.event = event
-    }
-
-    func start(handler: @escaping BufferHandler) throws {
-        try startTimed { buffer, _ in handler(buffer) }
     }
 
     func startTimed(handler: @escaping TimedBufferHandler) throws {

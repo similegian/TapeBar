@@ -1,6 +1,6 @@
 "use strict";
 
-const VERSION = "0.5.1";
+const VERSION = "0.5.2";
 
 const helper = __dirname + "/TapeBarHelper.app/Contents/MacOS/TapeBar";
 const settingsPath = hs.appinfo.configDir + "/tapebar-settings.json";
@@ -238,7 +238,8 @@ function makeController() {
     if (!menuBar || active()) return;
     const directory = settings.directory;
     hs.ui.dialog("Move interrupted recording to the Trash?")
-      .informativeText(recording.name + (recording.checkpoints ? " contains recoverable audio." : " has no sealed checkpoints."))
+      .informativeText(recording.name + (recording.checkpoints ? " contains recoverable audio." :
+        recording.unreadable ? " cannot be read by TapeBar, but its folder may contain playable audio. Open the checkpoint folder and check it first." : " has no sealed checkpoints."))
       .buttons(["Move to Trash","Cancel"]).onButton(index => {
         if (index !== 0 || !menuBar || active()) return;
         const failed = error => alert("Could not discard recording: " + String(error.message || error));
@@ -253,13 +254,17 @@ function makeController() {
       }).show();
   }
   function recoveryMenu() {
+    const openFolderItem = r => item("Open checkpoint folder", () => hs.task.runAsync("/usr/bin/open",[r.path]).catch(e=>alert(e.message)));
     const entries = recoveries.map(r => ({
-      title: r.name + " (" + r.checkpoints + (r.checkpoints === 1 ? " checkpoint)" : " checkpoints)"),
-      menu: [
+      title: r.name + (r.unreadable ? " (may contain audio)" : " (" + r.checkpoints + (r.checkpoints === 1 ? " checkpoint)" : " checkpoints)")),
+      menu: r.unreadable ? [
+        info("Recording details are damaged or incomplete"), info("The folder may still contain playable WAV files"),
+        openFolderItem(r), item("Move to Trash…", () => discardRecovery(r))
+      ] : [
         ...(r.checkpoints ? [item("Recover recording", () => recoverRecording(r)),
           item("Recover as WAV", () => recoverRecording(r, true))] : [info("No sealed checkpoints yet")]),
         ...(r.unsealed ? [info("May contain an unsealed audio tail")] : []),
-        item("Open checkpoint folder", () => hs.task.runAsync("/usr/bin/open",[r.path]).catch(e=>alert(e.message))),
+        openFolderItem(r),
         item("Move to Trash…", () => discardRecovery(r))
       ]
     }));
@@ -441,9 +446,15 @@ function makeController() {
     return hs.application.runningApplications().filter(a => a.kind === "standard" && a.name && a.pid)
       .sort((a,b) => a.name.localeCompare(b.name));
   }
+  // Running copies of the selected application. Several can share a bundle identifier.
+  function selectedApps() {
+    return applications().filter(a => settings.appBundle ? a.bundleID === settings.appBundle : a.pid === temporaryAppPID);
+  }
+  // The copy the user picked while it runs, otherwise only an unambiguous match.
   function resolvePID() {
     if (!usesApp()) return null;
-    const app = applications().find(a => settings.appBundle ? a.bundleID === settings.appBundle : a.pid === temporaryAppPID);
+    const matches = selectedApps();
+    const app = matches.find(a => a.pid === temporaryAppPID) || (matches.length === 1 ? matches[0] : null);
     return app ? app.pid : null;
   }
 
@@ -455,7 +466,11 @@ function makeController() {
   function launchRecording(mode = "manual") {
     if (active() || !menuBar) return false;
     const pid = resolvePID();
-    if (usesApp() && pid == null) { alert("Open and select the application to record."); return false; }
+    if (usesApp() && pid == null) {
+      alert(selectedApps().length > 1 ? "Several copies of " + (settings.appName || "this application") + " are running. Select the one to record under Source."
+        : "Open and select the application to record.");
+      return false;
+    }
 
     lastError = null; lastWarning = null; db = null; seconds = 0; packetTime = 0; lastFile = null;
     captureStarted = null; signalSeen = false; warningRaised = false; silentFiles = 0; filesSaved = 0; encodingWarning = null; mix = null; micLost = false; mixSummary = null; mixTime = 0; actualMicrophone = null;
@@ -526,7 +541,11 @@ function makeController() {
           lastWarning = "Saved, but no " + side + " signal detected.";
         }
         if (encodingWarning) lastWarning = [encodingWarning,lastWarning].filter(Boolean).join(" ");
-        if (code !== 0 && !lastError && !(stopping && reason === "uncaughtSignal"))
+        // The helper handles ordinary termination itself, so a signal is always a crash.
+        if (reason === "uncaughtSignal" && !lastError)
+          lastError = "TapeBar's audio helper stopped unexpectedly" + (stopping ? " while finishing" : "") +
+            ". Some audio may not have been saved. Open TapeBar and choose Recover interrupted recording.";
+        else if (code !== 0 && !lastError)
           lastError = error || stderr.trim() || ("Audio helper exited (" + reason + ", " + code + "). Reinstall TapeBar if this continues.");
         if (menuBar) {
           if (lastError) alert(lastError);
@@ -737,8 +756,9 @@ function makeController() {
         item("Record when sound is detected", () => startRecording("sound")), item("Schedule recording…", promptSchedule));
     }
     result.push(divider);
+    const selectedPID = resolvePID();
     const appMenu = (kind) => applications().map(a => ({
-      title: a.name, checked: settings.source === kind && (a.bundleID ? a.bundleID === settings.appBundle : a.pid === temporaryAppPID),
+      title: a.name, checked: settings.source === kind && a.pid === selectedPID,
       fn: () => {
         if (active()) return;
         temporaryAppPID = a.pid;

@@ -36,8 +36,86 @@ enum RecoverySelfTest {
     private final class SyntheticSource: CaptureSource {
         let buffers: [AVAudioPCMBuffer]
         init(_ buffers: [AVAudioPCMBuffer]) { self.buffers = buffers }
-        func start(handler: @escaping BufferHandler) throws { buffers.forEach(handler) }
+        func startTimed(handler: @escaping TimedBufferHandler) throws {
+            var time = 0.0
+            for buffer in buffers {
+                handler(buffer, time)
+                time += Double(buffer.frameLength) / buffer.format.sampleRate
+            }
+        }
         func stop() {}
+    }
+
+    /// Delivers blocks when the test asks, with chosen capture times.
+    private final class ManualSource: CaptureSource {
+        private var handler: TimedBufferHandler?
+        func startTimed(handler: @escaping TimedBufferHandler) throws { self.handler = handler }
+        func stop() { handler = nil }
+        func send(level: Float, at time: TimeInterval) {
+            let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 4_800)!
+            buffer.frameLength = 4_800
+            for c in 0..<2 { for f in 0..<4_800 { buffer.floatChannelData![c][f] = level } }
+            handler?(buffer, time)
+        }
+    }
+
+    /// The mixer holds audio back for half a second. Pausing must keep all audio
+    /// from before the pause and none from during it.
+    private static func mixedPause(directory: URL) throws {
+        let speaker = ManualSource(), microphone = ManualSource()
+        let lock = NSLock()
+        var events: [String] = []
+        var saved: String?
+        let record: ([String: Any]) -> Void = { message in
+            lock.lock(); events.append(message["event"] as? String ?? "")
+            saved = message["path"] as? String ?? saved
+            lock.unlock()
+        }
+        let config = RecordingConfiguration(source: .systemMic, application: nil, microphoneUID: nil, trigger: .manual,
+            format: .wav, directory: directory, filenameTemplate: "MixedPause", bitrate: 96, speakerGain: 0.5, micGain: 0.5,
+            threshold: -35, quietSeconds: 3, silenceAction: .split, durationMinutes: 0, scheduledDate: Date())
+        let mixed = MixedCapture(system: speaker, microphone: microphone, speakerGain: 0.5, micGain: 0.5, event: record)
+        let session = try RecordingSession(config, testSource: mixed, event: record)
+        try session.start()
+        // One second before the pause, one during it and one after it.
+        for (second, level) in [Float(0.1), 0.8, 0.3].enumerated() {
+            if second > 0 { session.setPaused(second == 1, at: 100 + Double(second)) }
+            for block in 0..<10 {
+                let time = 100 + Double(second) + Double(block) / 10
+                speaker.send(level: level, at: time)
+                microphone.send(level: level, at: time)
+                usleep(5_000)
+            }
+        }
+        session.stop()
+        try require(events.filter { $0 == "saved" }.count == 1 && !events.contains("error") && !events.contains("warning"),
+                    "pausing a mixed recording failed: \(events)")
+        let file = try AVAudioFile(forReading: URL(fileURLWithPath: saved ?? ""), commonFormat: .pcmFormatFloat32, interleaved: false)
+        try require(abs(file.length - 96_000) <= 4, "paused mixed recording has \(file.length) frames instead of 96000")
+        let audio = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: AVAudioFrameCount(file.length))!
+        try file.read(into: audio)
+        let samples = audio.floatChannelData![0]
+        var early = 0, late = 0, leaked = 0
+        for f in 0..<Int(audio.frameLength) {
+            if abs(samples[f] - 0.1) < 0.01 { early += 1 }
+            else if abs(samples[f] - 0.3) < 0.01 { late += 1 }
+            else { leaked += 1 }
+        }
+        try require(leaked <= 4, "\(leaked) frames captured during a pause were recorded")
+        try require(abs(early - 48_000) <= 4 && abs(late - 48_000) <= 4, "audio around a pause was lost: \(early), \(late)")
+    }
+
+    /// Damaged metadata must not be reported as a recording without audio.
+    private static func unreadable(directory: URL) throws {
+        let fm = FileManager.default
+        let id = UUID().uuidString
+        let folder = directory.appendingPathComponent(RecordingJournal.prefix + id)
+        try fm.createDirectory(at: folder, withIntermediateDirectories: false)
+        try Data("damaged".utf8).write(to: folder.appendingPathComponent("manifest.json"))
+        try Data("x".utf8).write(to: folder.appendingPathComponent("segment-00000001.wav"))
+        let item = try RecordingJournal.list(directory: directory).first { $0["id"] as? String == id }
+        try require(item?["unreadable"] as? Bool == true, "a damaged recording was not reported as unreadable")
+        try fm.removeItem(at: folder)
     }
 
     /// Switching devices mid-recording changes the sample rate and channels. It
@@ -164,7 +242,9 @@ enum RecoverySelfTest {
         try require(!fm.fileExists(atPath: leftover.path), "leftover checkpoints were not removed")
         try require(fm.fileExists(atPath: foreign.path), "an unrelated folder was removed")
 
+        try unreadable(directory: directory)
         try formatChange(directory: directory)
-        print("PASS: crash recovery, journal lock, checkpoint seam, collision protection, tail retention, normal formats, headset rates and mid-recording format changes.")
+        try mixedPause(directory: directory)
+        print("PASS: crash recovery, journal lock, checkpoint seam, collision protection, tail retention, normal formats, headset rates, unreadable metadata, mid-recording format changes and mixed pause boundaries.")
     }
 }

@@ -22,7 +22,7 @@ function setup(options = {}) {
     }, write:(...a)=>{
       writes.push(a); saved = JSON.parse(a[1]); return true;
     }},
-    application: {runningApplications:()=>[{name:"Test Player",kind:"standard",pid:42,bundleID:"test.player"}]},
+    application: {runningApplications:()=>options.apps || [{name:"Test Player",kind:"standard",pid:42,bundleID:"test.player"}]},
     menubar: {create:()=>{
       const bar={title:"",setMenu(fn){this.menu=fn;},setTooltip(text){this.tooltip=text;},destroy(){this.destroyed=true;},setIcon(icon){this.icon=icon;}};
       menus.push(bar); return bar;
@@ -110,8 +110,8 @@ test("Manual recording, fragmented JSON, live meter, pause, resume and stop",()=
   assert.equal(menus[0].icon.template,true);
   assert.equal(menus[0].icon.size.width,20);
   assert.equal(menus[0].icon.size.height,15);
-  assert.equal(menus[0].menu()[0].title,"TapeBar v0.5.1");
-  assert.equal(app.status().version,"0.5.1");
+  assert.equal(menus[0].menu()[0].title,"TapeBar v0.5.2");
+  assert.equal(app.status().version,"0.5.2");
   assert.equal(app.record(),true);
   assert.equal(app.record(),false);
   assert.equal(tasks.length,1);
@@ -123,7 +123,7 @@ test("Manual recording, fragmented JSON, live meter, pause, resume and stop",()=
   tasks[0].output("stdout",'{"event":"meter","db":');
   tasks[0].output("stdout",'-22,"seconds":65,"signalSeen":true}\n');
   assert.equal(menus[0].icon.symbol,"record.circle.fill");
-  assert.equal(menus[0].menu()[0].title,"TapeBar v0.5.1");
+  assert.equal(menus[0].menu()[0].title,"TapeBar v0.5.2");
   assert.equal(menus[0].titleColor.hex,"#FF453A");
   assert.match(menus[0].title,/01:05/);
   assert.ok(menus[0].menu().some(row=>row.title.includes("-22 dBFS")));
@@ -160,6 +160,36 @@ test("Per-app sound recording receives selected PID; helper failure is surfaced"
   event(tasks[0],{event:"error",message:"Permission denied"});
   tasks[0].done(1,"exit");
   assert.equal(app.status().lastError,"Permission denied");
+});
+
+test("The picked copy of an application is recorded; an ambiguous one is not guessed",()=>{
+  const copy=pid=>({name:"Browser",kind:"standard",pid,bundleID:"test.browser"});
+  const options={apps:[copy(42),copy(43)]};
+  const {app,tasks,menus,alerts}=setup(options);
+  const copies=()=>find(find(menus[0].menu(),"Source:").menu,"Application").menu;
+  copies()[1].fn();
+  assert.deepEqual(Array.from(copies(),x=>x.checked),[false,true]);
+  app.record();
+  assert.equal(arg(tasks[0],"--pid"),"43");
+  tasks[0].done(0,"exit","");
+  options.apps=[copy(42),copy(44)]; // the picked copy quit
+  assert.equal(app.record(),false);
+  assert.match(alerts.at(-1),/Several copies of Browser/);
+  options.apps=[copy(44)]; // restarted, and now unambiguous
+  app.record();
+  assert.equal(arg(tasks[1],"--pid"),"44");
+});
+
+test("A helper crash while finishing is an error that points to recovery",()=>{
+  for (const savedFirst of [false,true]) {
+    const {app,tasks,alerts}=setup();
+    app.arm();
+    if (savedFirst) event(tasks[0],{event:"saved",path:"/tmp/First.m4a",hasSignal:true});
+    app.stopRecording();
+    tasks[0].done(11,"uncaughtSignal","");
+    assert.match(alerts.at(-1),/while finishing.*Recover interrupted recording/);
+    assert.match(app.status().lastError,/unexpectedly/);
+  }
 });
 
 test("Schedule and cancellation",()=>{
@@ -713,6 +743,18 @@ async function asyncTest(name, fn) { await fn(); count++; console.log("PASS " + 
       assert.ok(refresh && !refresh.disabled);
       await settle();
     }
+  });
+
+  await asyncTest("Unreadable recordings are not described as empty", async () => {
+    const x=setup({recoveries:[{id:"id9",name:"Unreadable recovery 1234",checkpoints:0,path:"/tmp/journal",unsealed:true,unreadable:true}]});
+    await settle();
+    const row=find(find(x.menus[0].menu(),"Recover interrupted recording").menu,"Unreadable recovery");
+    assert.match(row.title,/may contain audio/);
+    assert.ok(find(row.menu,"Open checkpoint folder"));
+    assert.equal(find(row.menu,"No sealed checkpoints"),undefined);
+    assert.equal(find(row.menu,"Recover recording"),undefined);
+    find(row.menu,"Move to Trash").fn();
+    assert.match(x.dialogs.at(-1).text,/may contain playable audio/);
   });
 
   await asyncTest("Check again reports its result; background checks stay quiet", async () => {
