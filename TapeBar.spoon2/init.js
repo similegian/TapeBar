@@ -1,6 +1,6 @@
 "use strict";
 
-const VERSION = "0.5.3";
+const VERSION = "0.5.4";
 
 const helper = __dirname + "/TapeBarHelper.app/Contents/MacOS/TapeBar";
 const settingsPath = hs.appinfo.configDir + "/tapebar-settings.json";

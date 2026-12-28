@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.5.4
 
 - While a scheduled recording waits, TapeBar keeps track of the selected application, so another copy opened in the meantime is not recorded if the selected one quits.
 - If M4A encoding fails, TapeBar checks for free space before saving a WAV instead of filling the disk. The checkpoints are kept, and the message says how much space to free.
