@@ -8,7 +8,7 @@ A free, open-source menu-bar audio recorder for macOS, powered by [Hammerspoon 2
 
 No subscriptions. No accounts. No cloud processing. Your recordings stay on your Mac.
 
-**Version 0.5.2** · MIT licence · Hammerspoon 2 · macOS 27 or later
+**Version 0.5.3** · MIT licence · Hammerspoon 2 · macOS 27 or later
 
 <img src="assets/menu.png" alt="TapeBar menu with recording controls, audio source, microphone, format and recovery options" width="401">
 
@@ -37,7 +37,7 @@ No subscriptions. No accounts. No cloud processing. Your recordings stay on your
    hs.spoons.use("TapeBar", { source: "similegian/TapeBar", start: true })
    ```
 
-3. Save the file and choose **Reload Config** from the Hammerspoon menu. The first time, TapeBar downloads in the background. A cassette icon then appears in the menu bar. Its menu starts with **TapeBar v0.5.2**.
+3. Save the file and choose **Reload Config** from the Hammerspoon menu. The first time, TapeBar downloads in the background. A cassette icon then appears in the menu bar. Its menu starts with **TapeBar v0.5.3**.
 
 **To update**, stop any recording, run `hs.spoons.update("TapeBar")` in the Hammerspoon 2 console and reload the config. macOS may ask for audio permissions again after an update.
 
@@ -104,7 +104,7 @@ TapeBar writes independently playable WAV checkpoints directly into a private hi
 - On a normal stop, TapeBar creates **one** M4A or WAV file, then removes its checkpoints only after the export is readable and saved. In sound-split mode, each split remains a separate recording.
 - After a crash, restart Hammerspoon, open the TapeBar menu and choose **Recover interrupted recording** → the recording → **Recover recording**. Choose **Recover as WAV** if compressed export fails. If you changed output folders, select the original recording folder to find its checkpoints.
 - If a crash happens mid-checkpoint, the latest approximately 10 seconds plus queued audio may not be recoverable; a recording interrupted before the first checkpoint may have no sealed audio. TapeBar retains the unsealed tail separately for possible manual repair. Recovery is best effort, not a guarantee against disk failure, corruption or power loss.
-- Low disk space triggers a warning and eventually an automatic stop. Leave room for both checkpoint data and the final export. For a two-hour stereo 48 kHz call, reserve at least **6 GB free** for either format. M4A needs as much as WAV while recording, and with less space TapeBar may stop early. Actual use depends on format, device and other applications. If finalization runs out of space, free some room and retry recovery.
+- Low disk space triggers a warning and eventually an automatic stop. Leave room for both checkpoint data and the final export. For a two-hour stereo 48 kHz call, reserve at least **6 GB free** if using WAV, **3 GB free** for M4A. With less space TapeBar may stop early. Actual use depends on format, device and other applications. If finalization runs out of space, free some room and retry recovery.
 - For important calls, make a short test recording first and wait until TapeBar finishes before quitting Hammerspoon or shutting down your Mac.
 
 ### Name your files
@@ -142,7 +142,7 @@ This is general information, not legal advice.
 
 ## Release status
 
-TapeBar v0.5.2 is an early release. Earlier versions were tested on a real Mac for system, application and default-microphone capture, sound trigger, mixed capture, per-app isolation, permissions and graceful reload.
+TapeBar v0.5.3 is an early release. Earlier versions were tested on a real Mac for system, application and default-microphone capture, sound trigger, mixed capture, per-app isolation, permissions and graceful reload.
 
 Automated tests cover the menu controller, timing and mixing, file naming, crash recovery and export in every format. They use synthetic audio. Version 0.5.1 was also tested on a real Mac: switching to and from a Bluetooth headset while recording, Safari in application mode, sound detection, quitting Hammerspoon and a helper crash during a recording, and a ten-minute mixed recording with no measurable drift.
 

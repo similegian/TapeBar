@@ -18,6 +18,11 @@ func packetStart(_ hostTime: UInt64?, buffer: AVAudioPCMBuffer) -> TimeInterval 
 protocol CaptureSource: AnyObject {
     func startTimed(handler: @escaping TimedBufferHandler) throws
     func stop()
+    /// Deliver audio still held back if no more is arriving, then call `done`.
+    func flushIfStalled(done: @escaping () -> Void)
+}
+extension CaptureSource {
+    func flushIfStalled(done: @escaping () -> Void) { done() }
 }
 
 private func address(_ selector: AudioObjectPropertySelector) -> AudioObjectPropertyAddress {

@@ -96,11 +96,29 @@ final class RecordingSession {
     /// Audio captured before `time` is still written, however late it arrives.
     func setPaused(_ paused: Bool, at time: TimeInterval = hostNow()) {
         guard configuration.trigger != .sound else { return }
-        pauseLock.lock(); pauses.set(paused: paused, at: time); pauseLock.unlock()
+        // The mixer places blocks to within this margin, so resume just after it
+        // rather than let any audio from the pause through.
+        let margin = !paused && configuration.source.isMixed ? BlockPlacer.resyncSeconds : 0
+        pauseLock.lock(); pauses.set(paused: paused, at: time + margin); pauseLock.unlock()
         queue.async {
             let next: Phase = paused ? .paused : .recording
             guard !self.closed, self.state != next else { return }
             self.state = next; self.publishState()
+            if paused { self.queue.asyncAfter(deadline: .now() + 3) { [weak self] in self?.sealStalledPause() } }
+        }
+    }
+
+    /// A pause is normally sealed by the first audio captured after it. If the
+    /// device stopped delivering, none arrives, so seal what there is.
+    private func sealStalledPause() {
+        guard !closed, state == .paused, !writingPaused else { return }
+        source.flushIfStalled { [weak self] in
+            guard let self else { return }
+            self.queue.async {
+                guard !self.closed, self.state == .paused else { return }
+                do { try self.journal?.seal(event: self.event) }
+                catch { self.fail(error) }
+            }
         }
     }
 

@@ -91,7 +91,7 @@ enum RecoverySelfTest {
         try require(events.filter { $0 == "saved" }.count == 1 && !events.contains("error") && !events.contains("warning"),
                     "pausing a mixed recording failed: \(events)")
         let file = try AVAudioFile(forReading: URL(fileURLWithPath: saved ?? ""), commonFormat: .pcmFormatFloat32, interleaved: false)
-        try require(abs(file.length - 96_000) <= 4, "paused mixed recording has \(file.length) frames instead of 96000")
+        try require(abs(file.length - 95_040) <= 4, "paused mixed recording has \(file.length) frames instead of 95040")
         let audio = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: AVAudioFrameCount(file.length))!
         try file.read(into: audio)
         let samples = audio.floatChannelData![0]
@@ -101,8 +101,56 @@ enum RecoverySelfTest {
             else if abs(samples[f] - 0.3) < 0.01 { late += 1 }
             else { leaked += 1 }
         }
-        try require(leaked <= 4, "\(leaked) frames captured during a pause were recorded")
-        try require(abs(early - 48_000) <= 4 && abs(late - 48_000) <= 4, "audio around a pause was lost: \(early), \(late)")
+        try require(leaked == 0, "\(leaked) frames captured during a pause were recorded")
+        try require(abs(early - 48_000) <= 4 && abs(late - 47_040) <= 4, "audio around a pause was lost: \(early), \(late)")
+    }
+
+    /// If the devices stop delivering just before a pause, everything captured
+    /// must still be sealed, and recording must continue after resuming.
+    private static func stalledPause(directory: URL) throws {
+        let speaker = ManualSource(), microphone = ManualSource()
+        let lock = NSLock()
+        var problems: [String] = []
+        var saved: String?
+        let record: ([String: Any]) -> Void = { message in
+            lock.lock()
+            if let name = message["event"] as? String, ["error", "warning"].contains(name) { problems.append(name) }
+            saved = message["path"] as? String ?? saved
+            lock.unlock()
+        }
+        let config = RecordingConfiguration(source: .systemMic, application: nil, microphoneUID: nil, trigger: .manual,
+            format: .wav, directory: directory, filenameTemplate: "StalledPause", bitrate: 96, speakerGain: 0.5, micGain: 0.5,
+            threshold: -35, quietSeconds: 3, silenceAction: .split, durationMinutes: 0, scheduledDate: Date())
+        let mixed = MixedCapture(system: speaker, microphone: microphone, speakerGain: 0.5, micGain: 0.5, event: record)
+        let session = try RecordingSession(config, testSource: mixed, event: record)
+        func send(from start: Double) {
+            for block in 0..<10 {
+                speaker.send(level: 0.1, at: start + Double(block) / 10)
+                microphone.send(level: 0.1, at: start + Double(block) / 10)
+                usleep(5_000)
+            }
+        }
+        let fm = FileManager.default
+        let before = Set(try fm.contentsOfDirectory(atPath: directory.path))
+        try session.start()
+        send(from: 100)
+        session.setPaused(true, at: 101)
+        usleep(3_500_000)
+        let journals = try fm.contentsOfDirectory(atPath: directory.path)
+            .filter { $0.hasPrefix(RecordingJournal.prefix) && !before.contains($0) }
+        try require(journals.count == 1, "expected one live journal during a stalled pause")
+        let folder = directory.appendingPathComponent(journals[0])
+        let files = try fm.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil).filter { $0.pathExtension == "wav" }
+        try require(!files.isEmpty && !files.contains { $0.lastPathComponent == "unsealed.wav" },
+                    "a stalled pause left audio unsealed")
+        let frames = try files.reduce(Int64(0)) { try $0 + AVAudioFile(forReading: $1).length }
+        try require(abs(frames - 48_000) <= 4, "a stalled pause sealed \(frames) frames instead of 48000")
+        session.setPaused(false, at: 110)
+        send(from: 110)
+        session.stop()
+        try require(problems.isEmpty, "resuming after a stall failed: \(problems)")
+        let length = try AVAudioFile(forReading: URL(fileURLWithPath: saved ?? "")).length
+        try require(abs(length - 95_040) <= 4, "recording has \(length) frames after a stalled pause instead of 95040")
     }
 
     /// Damaged metadata must not be reported as a recording without audio.
@@ -245,6 +293,7 @@ enum RecoverySelfTest {
         try unreadable(directory: directory)
         try formatChange(directory: directory)
         try mixedPause(directory: directory)
-        print("PASS: crash recovery, journal lock, checkpoint seam, collision protection, tail retention, normal formats, headset rates, unreadable metadata, mid-recording format changes and mixed pause boundaries.")
+        try stalledPause(directory: directory)
+        print("PASS: crash recovery, journal lock, checkpoint seam, collision protection, tail retention, normal formats, headset rates, unreadable metadata, mid-recording format changes, mixed pause boundaries and stalled pauses.")
     }
 }

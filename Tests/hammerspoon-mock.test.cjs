@@ -110,8 +110,8 @@ test("Manual recording, fragmented JSON, live meter, pause, resume and stop",()=
   assert.equal(menus[0].icon.template,true);
   assert.equal(menus[0].icon.size.width,20);
   assert.equal(menus[0].icon.size.height,15);
-  assert.equal(menus[0].menu()[0].title,"TapeBar v0.5.2");
-  assert.equal(app.status().version,"0.5.2");
+  assert.equal(menus[0].menu()[0].title,"TapeBar v0.5.3");
+  assert.equal(app.status().version,"0.5.3");
   assert.equal(app.record(),true);
   assert.equal(app.record(),false);
   assert.equal(tasks.length,1);
@@ -123,7 +123,7 @@ test("Manual recording, fragmented JSON, live meter, pause, resume and stop",()=
   tasks[0].output("stdout",'{"event":"meter","db":');
   tasks[0].output("stdout",'-22,"seconds":65,"signalSeen":true}\n');
   assert.equal(menus[0].icon.symbol,"record.circle.fill");
-  assert.equal(menus[0].menu()[0].title,"TapeBar v0.5.2");
+  assert.equal(menus[0].menu()[0].title,"TapeBar v0.5.3");
   assert.equal(menus[0].titleColor.hex,"#FF453A");
   assert.match(menus[0].title,/01:05/);
   assert.ok(menus[0].menu().some(row=>row.title.includes("-22 dBFS")));
@@ -178,6 +178,42 @@ test("The picked copy of an application is recorded; an ambiguous one is not gue
   options.apps=[copy(44)]; // restarted, and now unambiguous
   app.record();
   assert.equal(arg(tasks[1],"--pid"),"44");
+});
+
+test("Another copy is never recorded after the picked one quits, now or on a schedule",()=>{
+  const copy=pid=>({name:"Browser",kind:"standard",pid,bundleID:"test.browser"});
+  for (const kind of ["Application","Application + microphone"]) for (const scheduled of [false,true]) {
+    const options={apps:[copy(42),copy(43)]};
+    const x=setup(options);
+    find(x.menus[0].menu(),"Source:").menu.find(i=>i.title===kind).menu[1].fn();
+    const start=()=>{
+      if (!scheduled) return x.app.record();
+      find(x.menus[0].menu(),"Schedule recording").fn();
+      x.prompt()(0,"2026-12-28 12:01");
+      assert.equal(x.app.status().phase,"Scheduled");
+    };
+    if (scheduled) start();
+    options.apps=[copy(42)];
+    if (scheduled) x.advance(60_000); else start();
+    assert.equal(x.tasks.length,0);
+    assert.match(x.alerts.at(-1),/selected copy of Browser has quit/);
+    if (scheduled) assert.match(x.app.status().lastError,/did not start/);
+  }
+});
+
+test("A schedule follows a restarted application, but is refused while the copy is ambiguous",()=>{
+  const copy=pid=>({name:"Browser",kind:"standard",pid,bundleID:"test.browser"});
+  const saved={permissionGuideSeen:true,source:"app",appBundle:"test.browser",appName:"Browser"};
+  const schedule=x=>{ find(x.menus[0].menu(),"Schedule recording").fn(); x.prompt()(0,"2026-12-28 12:01"); };
+  const options={saved,apps:[copy(42)]}, x=setup(options);
+  schedule(x);
+  options.apps=[copy(50)];
+  x.advance(60_000);
+  assert.equal(arg(x.tasks[0],"--pid"),"50");
+  const y=setup({saved,apps:[copy(42),copy(43)]});
+  schedule(y);
+  assert.equal(y.app.status().phase,"Ready");
+  assert.match(y.alerts.at(-1),/Several copies/);
 });
 
 test("A helper crash while finishing is an error that points to recovery",()=>{

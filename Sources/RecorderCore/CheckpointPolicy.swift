@@ -21,10 +21,13 @@ public enum CheckpointPolicy {
 
     public enum DiskStatus: Equatable { case ok, warning, stop }
 
-    /// Reserve enough space for a joined WAV. Conservative for M4A, which is
-    /// encoded directly from the checkpoints.
-    public static func diskStatus(free: Int64, staged: Int64) -> DiskStatus {
-        let exportReserve = max(0, staged) + max(0, staged) / 4
+    /// Reserve enough space for the final file: a joined WAV, or an M4A, which is
+    /// encoded directly from the checkpoints and takes less than a fifth of their
+    /// size at every bitrate offered. If M4A encoding fails and a WAV does not
+    /// fit, the checkpoints are kept for recovery.
+    public static func diskStatus(free: Int64, staged: Int64, compressed: Bool) -> DiskStatus {
+        let staged = max(0, staged)
+        let exportReserve = compressed ? staged / 5 : staged + staged / 4
         if free <= exportReserve + 128 * MiB { return .stop }
         if free <= exportReserve + 512 * MiB { return .warning }
         return .ok

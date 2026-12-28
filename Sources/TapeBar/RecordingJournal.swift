@@ -138,7 +138,8 @@ final class RecordingJournal {
         guard let free = (attributes[.systemFreeSize] as? NSNumber)?.int64Value else {
             throw RecorderError.message("Could not determine free space for recording.")
         }
-        switch CheckpointPolicy.diskStatus(free: free, staged: stagedBytes) {
+        switch CheckpointPolicy.diskStatus(free: free, staged: stagedBytes,
+                                            compressed: manifest.format == RecordingFormat.m4a.rawValue) {
         case .stop:
             throw RecorderError.message("Low disk space. Stopping recording to protect saved audio.")
         case .warning:
