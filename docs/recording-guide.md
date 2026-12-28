@@ -28,10 +28,27 @@ Optional device-list diagnostic after building:
 3. Start playback in your browser once to ensure its Core Audio process exists. From TapeBar choose **Source → Application + microphone → your browser**. This captures browser audio, not a specific tab. Stop other audio in tabs of that browser. If the browser's call audio does not reach this tap, try **System audio + microphone** instead; that captures all system playback.
 4. Select **WAV** for the first short two-sided test. Open the menu during the recording and confirm both Playback and Mic meters respond when the other person and you speak. Stop and play back the saved file, verifying both voices and that the timing sounds natural.
 5. Choose **M4A** and **Format → M4A bitrate → 96 kbps** (or 64 kbps if the voice quality is sufficient). Use manual Start/Stop for calls, rather than sound activation, to keep conversational pauses.
-6. Under **Mix levels**, adjust Playback and Microphone independently if one side is too quiet. Defaults are 50% each, providing headroom. Gains above 50% may clip when both sources are loud.
+6. Under **Channels**, adjust the playback and microphone levels independently if one side is too quiet. Defaults are 50% each, providing headroom. Gains above 50% may clip when both sources are loud.
 7. Confirm a longer test (several minutes) before a real call. Two separate audio devices can have different clocks and buffering; capture timestamps align blocks and a small reorder buffer handles normal callback jitter. Linear interpolation is used for sample-rate conversion; invalid host timestamps fall back to arrival time. This setup has been used with version 0.5.4 for a real 100-minute Messenger call in Brave, with a Bluetooth headset as both output and system default microphone, and both sides stayed in sync. Other browsers and headsets may behave differently. If the mixer reports an alignment failure, it stops rather than knowingly accumulating a corrupted timeline.
 
-Mixed capture saves both sources into one stereo file. It is not a multitrack editor, and does not monitor recorded audio back into the headset. It does not add echo cancellation. If the other side uses a browser helper process not belonging to the expected application bundle, app capture may miss it; use system + microphone as the fallback. If neither input, or one input alone, has ever produced measurable signal, TapeBar shows diagnostic status and may warn on save. Silence alone does not prove a permission problem.
+Mixed capture saves both sources into one stereo file, by default with both sides in both ears. It is not a multitrack editor, and does not monitor recorded audio back into the headset. It does not add echo cancellation. If the other side uses a browser helper process not belonging to the expected application bundle, app capture may miss it; use system + microphone as the fallback. If neither input, or one input alone, has ever produced measurable signal, TapeBar shows diagnostic status and may warn on save. Silence alone does not prove a permission problem.
+
+### Separate sides
+
+With **System audio + microphone** or **Application + microphone** selected, **Channels** sets how the two sides share the stereo file:
+
+- **Mixed** (default): both sides in both ears. Best for listening.
+- **Mic left, playback right:** your microphone only on the left channel, everything else only on the right. Best for editing, or for transcription tools that read each channel separately. It can be tiring to listen to on headphones.
+
+Each side becomes mono, so stereo music in the playback loses its stereo image. The sides are not added together, so each is recorded at its own level and the level settings under **Channels** do not apply. File size, checkpoints and recovery are the same as for a mixed recording. TapeBar cannot separate a recording that was already saved as mixed.
+
+A headset matters here too: with loudspeakers, the microphone also picks up the other side.
+
+To get two files, open the recording in Audacity and choose **Split Stereo to Mono** from the track menu, or use [ffmpeg](https://ffmpeg.org):
+
+```sh
+ffmpeg -i call.m4a -af "pan=mono|c0=c0" me.wav -af "pan=mono|c0=c1" them.wav
+```
 
 ### Privacy permissions
 

@@ -57,6 +57,29 @@ struct TimelineMixerTests {
         #expect(b.left == [0,0.25,0.75])
     }
 
+    @Test func separateLayoutKeepsEachInputInItsOwnChannel() throws {
+        // Gains apply only when the inputs are summed.
+        var mixer = TimelineMixer(speakerGain:0.25,micGain:0.25,layout:.separate)
+        mixer.insert(StereoBlock(start:0,left:[0.8,0.8,0.8],right:[0.4,0.4,0.4]),from:.speaker)
+        mixer.insert(StereoBlock(start:2,left:[0.5,0.5,0.5],right:[0.5,0.5,0.5]),from:.microphone)
+        let first = mixer.take(3)
+        let a = try #require(first)
+        #expect(a.left == [0,0,0.5]) // the microphone alone, silent until it starts
+        #expect(a.right.allSatisfy { abs($0 - 0.6) <= 0.0001 })
+        // Playback is missing here. The microphone must not fill its channel.
+        let second = mixer.take(2)
+        let b = try #require(second)
+        #expect(b.left == [0.5,0.5])
+        #expect(b.right == [0,0])
+        mixer.skip(to:1000)
+        mixer.insert(StereoBlock(start:1000,left:[2],right:[2]),from:.speaker)
+        let third = mixer.take(1)
+        let c = try #require(third)
+        #expect(c.start == 1000)
+        #expect(c.left == [0])
+        #expect(c.right == [1])
+    }
+
     @Test func oldFramesCannotModifyAlreadyWrittenOutput() throws {
         var mixer = TimelineMixer(speakerGain:1,micGain:1)
         mixer.insert(StereoBlock(start:0,left:[1,1,0.5,0.25],right:[1,1,0.5,0.25]),from:.speaker)

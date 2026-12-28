@@ -43,7 +43,8 @@ final class RecordingSession {
             source = testSource
         } else if configuration.source.isMixed {
             source = MixedCapture(application: configuration.source.usesApp ? configuration.application : nil,
-                                  microphoneUID: configuration.microphoneUID, speakerGain: configuration.speakerGain, micGain: configuration.micGain, event:event)
+                                  microphoneUID: configuration.microphoneUID, speakerGain: configuration.speakerGain, micGain: configuration.micGain,
+                                  layout: configuration.layout, event:event)
         } else if configuration.source == .microphone {
             source = makeMicrophoneCapture(uid: configuration.microphoneUID, event: event)
         } else {

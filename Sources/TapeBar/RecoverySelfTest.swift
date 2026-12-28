@@ -57,6 +57,7 @@ enum RecoverySelfTest {
             for c in 0..<2 { for f in 0..<4_800 { buffer.floatChannelData![c][f] = level } }
             handler?(buffer, time)
         }
+        func send(_ buffer: AVAudioPCMBuffer, at time: TimeInterval) { handler?(buffer, time) }
     }
 
     /// The mixer holds audio back for half a second. Pausing must keep all audio
@@ -106,6 +107,87 @@ enum RecoverySelfTest {
         }
         try require(leaked == 0, "\(leaked) frames captured during a pause were recorded")
         try require(abs(early - 47_040) <= tolerance && abs(late - 47_040) <= tolerance, "audio around a pause was lost: \(early), \(late)")
+    }
+
+    /// A tenth of a second of a tone that continues seamlessly in the next block.
+    private static func sine(_ hertz: Double) -> AVAudioPCMBuffer {
+        let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 4_800)!
+        buffer.frameLength = 4_800
+        for c in 0..<2 {
+            for f in 0..<4_800 { buffer.floatChannelData![c][f] = Float(0.4 * sin(2 * .pi * hertz * Double(f) / 48_000)) }
+        }
+        return buffer
+    }
+
+    /// Amplitude of one tone in one second from the middle of a channel.
+    private static func amplitude(_ hertz: Double, in audio: AVAudioPCMBuffer, channel: Int) -> Double {
+        let start = Int(audio.frameLength) / 2 - 24_000
+        var a = 0.0, b = 0.0
+        for f in 0..<48_000 {
+            let sample = Double(audio.floatChannelData![channel][start + f]), angle = 2 * .pi * hertz * Double(f) / 48_000
+            a += sample * cos(angle); b += sample * sin(angle)
+        }
+        return 2 * (a * a + b * b).squareRoot() / 48_000
+    }
+
+    /// The microphone must be only on the left and playback only on the right,
+    /// both in the saved file and in one recovered after a crash.
+    private static func separateSides(directory: URL, format kind: RecordingFormat, bitrate: Int, recovered: Bool) throws {
+        let speaker = ManualSource(), microphone = ManualSource()
+        let lock = NSLock()
+        var problems: [String] = []
+        var saved: String?
+        let record: ([String: Any]) -> Void = { message in
+            lock.lock()
+            if let name = message["event"] as? String, ["error", "warning"].contains(name) { problems.append(name) }
+            saved = message["path"] as? String ?? saved
+            lock.unlock()
+        }
+        let config = RecordingConfiguration(source: .systemMic, application: nil, microphoneUID: nil, trigger: .manual,
+            format: kind, directory: directory, filenameTemplate: "Separate", bitrate: bitrate, speakerGain: 0.5, micGain: 0.5,
+            layout: .separate, threshold: -35, quietSeconds: 3, silenceAction: .split, durationMinutes: 0, scheduledDate: Date())
+        let mixed = MixedCapture(system: speaker, microphone: microphone, speakerGain: 0.5, micGain: 0.5, layout: .separate, event: record)
+        let voice = sine(1_000), playback = sine(440)
+        func send() {
+            for block in 0..<30 {
+                speaker.send(playback, at: 100 + Double(block) / 10)
+                microphone.send(voice, at: 100 + Double(block) / 10)
+                usleep(2_000)
+            }
+        }
+        if recovered {
+            // Only the journal is involved in a crash, so leave one behind.
+            var journal: RecordingJournal? = try RecordingJournal.create(directory: directory, base: "SeparateRecovered",
+                                                                         format: kind, bitrate: bitrate, input: format)
+            let id = String(journal!.folder.lastPathComponent.dropFirst(RecordingJournal.prefix.count))
+            var failure: Error?
+            try mixed.startTimed { buffer, _ in
+                do { try journal?.write(buffer, event: { _ in }) } catch { failure = error }
+            }
+            send()
+            mixed.stop()
+            if let failure { throw failure }
+            try journal?.seal(event: { _ in })
+            journal = nil
+            saved = try RecordingJournal.recover(directory: directory, id: id, asWAV: false).path
+        } else {
+            let session = try RecordingSession(config, testSource: mixed, event: record)
+            try session.start()
+            send()
+            session.stop()
+        }
+        let label = kind.rawValue + (kind == .m4a ? " \(bitrate) kbps" : "") + (recovered ? ", recovered" : "")
+        try require(problems.isEmpty && saved?.hasSuffix("." + kind.ext) == true, "separate sides failed (\(label)): \(problems)")
+        let file = try AVAudioFile(forReading: URL(fileURLWithPath: saved ?? ""), commonFormat: .pcmFormatFloat32, interleaved: false)
+        try require(file.processingFormat.channelCount == 2 && file.length >= 140_000, "separate sides are incomplete (\(label))")
+        let audio = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: AVAudioFrameCount(file.length))!
+        try file.read(into: audio)
+        let mic = amplitude(1_000, in: audio, channel: 0), micLeak = amplitude(1_000, in: audio, channel: 1)
+        let play = amplitude(440, in: audio, channel: 1), playLeak = amplitude(440, in: audio, channel: 0)
+        try require(abs(mic - 0.4) < 0.02 && abs(play - 0.4) < 0.02, "separate sides have levels \(mic), \(play) (\(label))")
+        let leak = 20 * log10(max(micLeak, playLeak, 1e-9) / 0.4)
+        print("Separate sides, \(label): \(Int(leak.rounded())) dB crosstalk")
+        try require(leak < -50, "the sides leak into each other at \(leak) dB (\(label))")
     }
 
     /// If the devices stop delivering just before a pause, everything captured
@@ -318,8 +400,13 @@ enum RecoverySelfTest {
         try mixedPause(directory: directory)
         try mixedPause(directory: directory, lost: 0.01)
         try mixedPause(directory: directory, lost: 0.019)
+        try separateSides(directory: directory, format: .wav, bitrate: 96, recovered: false)
+        for bitrate in [64, 96] {
+            try separateSides(directory: directory, format: .m4a, bitrate: bitrate, recovered: false)
+        }
+        try separateSides(directory: directory, format: .m4a, bitrate: 96, recovered: true)
         try fullDisk(directory: directory)
         try stalledPause(directory: directory)
-        print("PASS: crash recovery, journal lock, checkpoint seam, collision protection, tail retention, normal formats, headset rates, unreadable metadata, mid-recording format changes, mixed pause boundaries, stalled pauses and a full disk.")
+        print("PASS: crash recovery, journal lock, checkpoint seam, collision protection, tail retention, normal formats, headset rates, unreadable metadata, mid-recording format changes, mixed pause boundaries, separate sides, stalled pauses and a full disk.")
     }
 }

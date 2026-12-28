@@ -16,7 +16,7 @@ private func emit(_ message: [String: Any]) {
 
 private func configuration(_ args: [String]) throws -> RecordingConfiguration {
     guard args.count.isMultiple(of: 2) else { throw RecorderError.message("Expected key/value options.") }
-    let allowed: Set<String> = ["--source", "--pid", "--format", "--mode", "--directory", "--threshold", "--quiet", "--silence", "--duration", "--prefix", "--template", "--bitrate", "--speaker-gain", "--mic-gain", "--microphone-uid"]
+    let allowed: Set<String> = ["--source", "--pid", "--format", "--mode", "--directory", "--threshold", "--quiet", "--silence", "--duration", "--prefix", "--template", "--bitrate", "--speaker-gain", "--mic-gain", "--layout", "--microphone-uid"]
     var values: [String: String] = [:]
     for i in stride(from: 0, to: args.count, by: 2) {
         guard allowed.contains(args[i]), values[args[i]] == nil else { throw RecorderError.message("Unknown or duplicate option: \(args[i])") }
@@ -55,6 +55,9 @@ private func configuration(_ args: [String]) throws -> RecordingConfiguration {
     case "pause": action = .pause
     default: throw RecorderError.message("Silence action must be split or pause.")
     }
+    guard let layout = ChannelLayout(rawValue: values["--layout"] ?? "mixed"), layout == .mixed || source.isMixed else {
+        throw RecorderError.message("Layout must be mixed or separate. Separate needs playback and a microphone.")
+    }
     guard let directory = values["--directory"], !directory.isEmpty else { throw RecorderError.message("Select an output directory.") }
     let resolved = (directory as NSString).expandingTildeInPath
     guard resolved.hasPrefix("/") else { throw RecorderError.message("Output directory must be an absolute path.") }
@@ -75,7 +78,7 @@ private func configuration(_ args: [String]) throws -> RecordingConfiguration {
         throw RecorderError.message("Invalid microphone selection.")
     }
     return RecordingConfiguration(source: source, application: application, microphoneUID: microphoneUID, trigger: trigger, format: format,
-        directory: URL(fileURLWithPath: resolved, isDirectory: true), filenameTemplate: template, bitrate: bitrate, speakerGain: speakerGain, micGain: micGain, threshold: threshold, quietSeconds: quiet,
+        directory: URL(fileURLWithPath: resolved, isDirectory: true), filenameTemplate: template, bitrate: bitrate, speakerGain: speakerGain, micGain: micGain, layout: layout, threshold: threshold, quietSeconds: quiet,
         silenceAction: action, durationMinutes: duration, scheduledDate: Date())
 }
 
@@ -218,7 +221,7 @@ if CommandLine.arguments == [CommandLine.arguments[0], "--list-microphones"] {
     }
 }
 if arguments == ["--version"] {
-    print("TapeBar helper 0.5.4")
+    print("TapeBar helper 0.6.0")
     exit(0)
 }
 do {

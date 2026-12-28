@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.6.0
+
+- New **Channels** menu for recordings of playback and a microphone. Choose **Mic left, playback right** to keep the two sides of a call apart in one file, for editing or transcription. **Mixed** is still the default. The playback and microphone levels moved here from **Mix levels**.
+
 ## 0.5.4
 
 - While a scheduled recording waits, TapeBar keeps track of the selected application, so another copy opened in the meantime is not recorded if the selected one quits.

@@ -110,8 +110,8 @@ test("Manual recording, fragmented JSON, live meter, pause, resume and stop",()=
   assert.equal(menus[0].icon.template,true);
   assert.equal(menus[0].icon.size.width,20);
   assert.equal(menus[0].icon.size.height,15);
-  assert.equal(menus[0].menu()[0].title,"TapeBar v0.5.4");
-  assert.equal(app.status().version,"0.5.4");
+  assert.equal(menus[0].menu()[0].title,"TapeBar v0.6.0");
+  assert.equal(app.status().version,"0.6.0");
   assert.equal(app.record(),true);
   assert.equal(app.record(),false);
   assert.equal(tasks.length,1);
@@ -123,7 +123,7 @@ test("Manual recording, fragmented JSON, live meter, pause, resume and stop",()=
   tasks[0].output("stdout",'{"event":"meter","db":');
   tasks[0].output("stdout",'-22,"seconds":65,"signalSeen":true}\n');
   assert.equal(menus[0].icon.symbol,"record.circle.fill");
-  assert.equal(menus[0].menu()[0].title,"TapeBar v0.5.4");
+  assert.equal(menus[0].menu()[0].title,"TapeBar v0.6.0");
   assert.equal(menus[0].titleColor.hex,"#FF453A");
   assert.match(menus[0].title,/01:05/);
   assert.ok(menus[0].menu().some(row=>row.title.includes("-22 dBFS")));
@@ -440,12 +440,42 @@ test("M4A failure keeps and reports the WAV",()=>{
   assert.equal(x.app.status().lastFile,"/tmp/recovery.wav");
   assert.match(x.app.status().lastWarning,/WAV recording was saved/);
 });
+test("Separate channels are offered for mixed sources only, remembered and sent to the helper",()=>{
+  const x=setup();
+  const menu=()=>x.menus[0].menu();
+  assert.ok(!menu().some(item=>item.title.startsWith("Channels:")));
+  x.app.record();
+  assert.ok(!x.tasks[0].args.includes("--layout"));
+  x.tasks[0].done(0,"exit");
+  find(find(menu(),"Source:").menu,"System audio + microphone").fn();
+  assert.ok(find(menu(),"Channels: Mixed"));
+  x.app.record();
+  assert.equal(arg(x.tasks[1],"--layout"),"mixed");
+  x.tasks[1].done(0,"exit");
+  find(find(menu(),"Channels:").menu,"Mic left, playback right").fn();
+  assert.ok(find(menu(),"Channels: Mic left, playback right"));
+  const levels=()=>find(menu(),"Channels:").menu.filter(item=>item.title.includes(" level: "));
+  assert.deepEqual([...levels().map(item=>item.disabled)],[true,true]); // nothing is summed
+  find(find(menu(),"Channels:").menu,"Mixed").fn();
+  assert.deepEqual([...levels().map(item=>item.disabled)],[false,false]);
+  find(find(menu(),"Channels:").menu,"Mic left, playback right").fn();
+  x.app.record();
+  assert.equal(arg(x.tasks[2],"--layout"),"separate");
+  const saved=JSON.parse(x.writes.at(-1)[1]);
+  assert.equal(saved.layout,"separate");
+  const y=setup({saved});
+  y.app.record();
+  assert.equal(arg(y.tasks[0],"--layout"),"separate");
+  const z=setup({saved:{...saved,layout:"other"}});
+  z.app.record();
+  assert.equal(arg(z.tasks[0],"--layout"),"mixed");
+});
 test("Application plus microphone targets the selected browser and sends mix gain",()=>{
   const x=setup();
   const sources=()=>find(x.menus[0].menu(),"Source:").menu;
   find(sources(),"Application + microphone").menu[0].fn();
-  const mix=find(x.menus[0].menu(),"Mix levels").menu;
-  find(find(mix,"Microphone:").menu,"75%").fn();
+  const channels=find(x.menus[0].menu(),"Channels:").menu;
+  find(find(channels,"Microphone level:").menu,"75%").fn();
   x.app.record();
   assert.equal(arg(x.tasks[0],"--source"),"app-mic");
   assert.equal(arg(x.tasks[0],"--pid"),"42");
