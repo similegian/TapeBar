@@ -24,7 +24,24 @@ hs.spoons.use("TapeBar", {
 
 Reload the config after each change, and do not rebuild while recording.
 
-The built helper is committed, because Hammerspoon installs the Spoon exactly as it is in the repository. **For a release**, change the version in `init.js`, `spoon.json`, `Resources/Info.plist` and `main.swift`, run `build.sh`, and commit the helper together with its source. Hammerspoon only offers an update when the version in `spoon.json` changes.
+## Release
+
+The helper is committed, because Hammerspoon installs the Spoon exactly as it is in the repository. For a release, change the version in `init.js`, `spoon.json`, `Resources/Info.plist` and `main.swift` on a branch. Then choose where the helper comes from:
+
+- **Built on your Mac:** run `./scripts/build.sh`, test the helper, and commit it together with its source.
+- **Built by GitHub:** commit the source, push and open a pull request. When CI has built the helper, run `./scripts/fetch-helper.sh`, test the helper, commit it and push. The script needs the [GitHub CLI](https://cli.github.com). It verifies that this repository's workflow built the helper for your commit. Until you commit the new helper, the last CI check fails, because the old one has the previous version.
+
+CI accepts either. Only a helper built by GitHub has a public record of where it was built.
+
+Hammerspoon only offers an update when the version in `spoon.json` changes.
+
+GitHub signs a record of each helper it builds. Anyone can check a committed helper that came from GitHub:
+
+```sh
+gh attestation verify TapeBar.spoon2/TapeBarHelper.app/Contents/MacOS/TapeBar --repo similegian/TapeBar
+```
+
+This shows which source and workflow produced the file. It is not Apple notarization: the helper is still signed ad hoc. Version 0.7.2 and earlier were built on the developer's Mac and have no such record.
 
 ## Automated tests
 

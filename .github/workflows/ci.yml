@@ -8,20 +8,47 @@ permissions:
 jobs:
   test:
     runs-on: macos-15
+    permissions:
+      contents: read
+      # Sign a statement that this workflow built the helper.
+      id-token: write
+      attestations: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Controller tests
         run: |
           node --check TapeBar.spoon2/init.js
           node Tests/hammerspoon-mock.test.cjs
       - name: Unit tests
         run: swift test
-      - name: Committed helper is intact and matches the Spoon version
-        run: |
-          codesign --verify --strict TapeBar.spoon2/TapeBarHelper.app
-          version=$(node -p 'require("./TapeBar.spoon2/spoon.json").version')
-          test "$(TapeBar.spoon2/TapeBarHelper.app/Contents/MacOS/TapeBar --version)" = "TapeBar helper $version"
       - name: Build helper
         run: ./scripts/build.sh
       - name: Native recovery test
         run: ./scripts/test-recovery.sh
+      # A tar file, because artifacts do not keep the executable permission.
+      - name: Package helper
+        run: tar -czf "$RUNNER_TEMP/TapeBarHelper.tar.gz" -C TapeBar.spoon2 TapeBarHelper.app
+      # Pull requests from forks have no permission to sign.
+      - name: Sign build provenance
+        if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository
+        uses: actions/attest@v4
+        with:
+          subject-path: TapeBar.spoon2/TapeBarHelper.app/Contents/MacOS/TapeBar
+      - name: Upload helper
+        uses: actions/upload-artifact@v7
+        with:
+          name: TapeBarHelper
+          path: ${{ runner.temp }}/TapeBarHelper.tar.gz
+          if-no-files-found: error
+          overwrite: true
+      # Last, so that a new version can be built here before its helper is committed.
+      - name: Committed helper is intact and matches the Spoon version
+        run: |
+          git checkout -- TapeBar.spoon2/TapeBarHelper.app
+          codesign --verify --strict TapeBar.spoon2/TapeBarHelper.app
+          version=$(node -p 'require("./TapeBar.spoon2/spoon.json").version')
+          actual=$(TapeBar.spoon2/TapeBarHelper.app/Contents/MacOS/TapeBar --version)
+          if [[ "$actual" != "TapeBar helper $version" ]]; then
+            echo "::error::The committed helper is '$actual', but the Spoon is $version. Run ./scripts/build.sh (local build) or ./scripts/fetch-helper.sh (GitHub build), then commit the helper."
+            exit 1
+          fi
