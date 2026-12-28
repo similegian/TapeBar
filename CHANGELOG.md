@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.5.4
+
+- While a scheduled recording waits, TapeBar keeps track of the selected application, so another copy opened in the meantime is not recorded if the selected one quits.
+- If M4A encoding fails, TapeBar checks for free space before saving a WAV instead of filling the disk. The checkpoints are kept, and the message says how much space to free.
+- Pausing a mixed recording can no longer include the first instant of the pause when the device drops audio. Recording pauses 0.02 seconds before you click.
+
 ## 0.5.3
 
 - If the copy of an application you selected quits, TapeBar no longer records another copy that was already running, whether you start by hand or on a schedule. A scheduled recording that cannot start says why in the menu.

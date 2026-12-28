@@ -46,6 +46,14 @@ final class RecordingJournal {
     private let inputFormat: AVAudioFormat?
     private var lastDiskCheck = Date.distantPast
     private var lowSpaceReported = false
+    /// Replaced by the native self-test to simulate a full disk.
+    var freeSpace: ((URL) throws -> Int64) = { folder in
+        let attributes = try FileManager.default.attributesOfFileSystem(forPath: folder.path)
+        guard let free = (attributes[.systemFreeSize] as? NSNumber)?.int64Value else {
+            throw RecorderError.message("Could not determine free disk space.")
+        }
+        return free
+    }
 
     var checkpointSeconds: Double { Double(sealedFrames) / manifest.sampleRate }
     var stagedBytes: Int64 {
@@ -134,10 +142,7 @@ final class RecordingJournal {
         let now = Date()
         guard force || now.timeIntervalSince(lastDiskCheck) >= CheckpointPolicy.checkInterval else { return }
         lastDiskCheck = now
-        let attributes = try fm.attributesOfFileSystem(forPath: folder.path)
-        guard let free = (attributes[.systemFreeSize] as? NSNumber)?.int64Value else {
-            throw RecorderError.message("Could not determine free space for recording.")
-        }
+        let free = try freeSpace(folder)
         switch CheckpointPolicy.diskStatus(free: free, staged: stagedBytes,
                                             compressed: manifest.format == RecordingFormat.m4a.rawValue) {
         case .stop:
@@ -307,6 +312,15 @@ final class RecordingJournal {
     }
 
     private func joined(_ segments: [URL], to url: URL, format: RecordingFormat) throws -> Int64 {
+        if format == .wav {
+            let bytes = try segments.reduce(Int64(0)) {
+                $0 + Int64(try $1.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0)
+            }
+            guard CheckpointPolicy.wavFits(free: try freeSpace(folder), checkpointBytes: bytes) else {
+                let size = ByteCountFormatter.string(fromByteCount: bytes + 64 * CheckpointPolicy.MiB, countStyle: .file)
+                throw RecorderError.message("Not enough disk space to save a WAV. Free at least \(size), then recover the recording.")
+            }
+        }
         let input = try AVAudioFile(forReading: segments[0], commonFormat: .pcmFormatFloat32, interleaved: false)
         let settings = format == .wav ? pcmSettings() : format.settings(for: input.processingFormat, bitrate: manifest.bitrate)
         let output = try AVAudioFile(forWriting: url, settings: settings, commonFormat: .pcmFormatFloat32, interleaved: false)

@@ -110,8 +110,8 @@ test("Manual recording, fragmented JSON, live meter, pause, resume and stop",()=
   assert.equal(menus[0].icon.template,true);
   assert.equal(menus[0].icon.size.width,20);
   assert.equal(menus[0].icon.size.height,15);
-  assert.equal(menus[0].menu()[0].title,"TapeBar v0.5.3");
-  assert.equal(app.status().version,"0.5.3");
+  assert.equal(menus[0].menu()[0].title,"TapeBar v0.5.4");
+  assert.equal(app.status().version,"0.5.4");
   assert.equal(app.record(),true);
   assert.equal(app.record(),false);
   assert.equal(tasks.length,1);
@@ -123,7 +123,7 @@ test("Manual recording, fragmented JSON, live meter, pause, resume and stop",()=
   tasks[0].output("stdout",'{"event":"meter","db":');
   tasks[0].output("stdout",'-22,"seconds":65,"signalSeen":true}\n');
   assert.equal(menus[0].icon.symbol,"record.circle.fill");
-  assert.equal(menus[0].menu()[0].title,"TapeBar v0.5.3");
+  assert.equal(menus[0].menu()[0].title,"TapeBar v0.5.4");
   assert.equal(menus[0].titleColor.hex,"#FF453A");
   assert.match(menus[0].title,/01:05/);
   assert.ok(menus[0].menu().some(row=>row.title.includes("-22 dBFS")));
@@ -214,6 +214,25 @@ test("A schedule follows a restarted application, but is refused while the copy 
   schedule(y);
   assert.equal(y.app.status().phase,"Ready");
   assert.match(y.alerts.at(-1),/Several copies/);
+});
+
+test("A copy opened while a schedule waits is not taken for a restart",()=>{
+  const copy=pid=>({name:"Browser",kind:"standard",pid,bundleID:"test.browser"});
+  const saved={permissionGuideSeen:true,source:"app",appBundle:"test.browser",appName:"Browser"};
+  const run=steps=>{
+    const options={saved,apps:[copy(42)]}, x=setup(options);
+    find(x.menus[0].menu(),"Schedule recording").fn();
+    x.prompt()(0,"2026-12-28 12:01");
+    for (const pids of steps) { options.apps=pids.map(copy); x.advance(10_000); }
+    x.advance(60_000-steps.length*10_000);
+    return x;
+  };
+  const other=run([[42,43],[43]]);
+  assert.equal(other.tasks.length,0);
+  assert.match(other.app.status().lastError,/did not start.*has quit/);
+  // A restarted copy is followed, and then protected in the same way.
+  assert.equal(arg(run([[],[50],[50,51]]).tasks[0],"--pid"),"50");
+  assert.equal(run([[],[50],[50,51],[51]]).tasks.length,0);
 });
 
 test("A helper crash while finishing is an error that points to recovery",()=>{

@@ -218,7 +218,7 @@ if CommandLine.arguments == [CommandLine.arguments[0], "--list-microphones"] {
     }
 }
 if arguments == ["--version"] {
-    print("TapeBar helper 0.5.3")
+    print("TapeBar helper 0.5.4")
     exit(0)
 }
 do {

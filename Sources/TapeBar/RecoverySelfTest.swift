@@ -61,7 +61,9 @@ enum RecoverySelfTest {
 
     /// The mixer holds audio back for half a second. Pausing must keep all audio
     /// from before the pause and none from during it.
-    private static func mixedPause(directory: URL) throws {
+    /// `lost` seconds go missing just before the pause, which makes the mixer place
+    /// the following audio slightly early.
+    private static func mixedPause(directory: URL, lost: Double = 0) throws {
         let speaker = ManualSource(), microphone = ManualSource()
         let lock = NSLock()
         var events: [String] = []
@@ -79,9 +81,9 @@ enum RecoverySelfTest {
         try session.start()
         // One second before the pause, one during it and one after it.
         for (second, level) in [Float(0.1), 0.8, 0.3].enumerated() {
-            if second > 0 { session.setPaused(second == 1, at: 100 + Double(second)) }
+            if second > 0 { session.setPaused(second == 1, at: 100 + Double(second) + lost) }
             for block in 0..<10 {
-                let time = 100 + Double(second) + Double(block) / 10
+                let time = 100 + Double(second) + Double(block) / 10 + (second > 0 ? lost : 0)
                 speaker.send(level: level, at: time)
                 microphone.send(level: level, at: time)
                 usleep(5_000)
@@ -91,7 +93,8 @@ enum RecoverySelfTest {
         try require(events.filter { $0 == "saved" }.count == 1 && !events.contains("error") && !events.contains("warning"),
                     "pausing a mixed recording failed: \(events)")
         let file = try AVAudioFile(forReading: URL(fileURLWithPath: saved ?? ""), commonFormat: .pcmFormatFloat32, interleaved: false)
-        try require(abs(file.length - 95_040) <= 4, "paused mixed recording has \(file.length) frames instead of 95040")
+        let tolerance = lost > 0 ? 1_920 : 4
+        try require(abs(Int(file.length) - 94_080) <= tolerance, "paused mixed recording has \(file.length) frames instead of 94080")
         let audio = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: AVAudioFrameCount(file.length))!
         try file.read(into: audio)
         let samples = audio.floatChannelData![0]
@@ -102,7 +105,7 @@ enum RecoverySelfTest {
             else { leaked += 1 }
         }
         try require(leaked == 0, "\(leaked) frames captured during a pause were recorded")
-        try require(abs(early - 48_000) <= 4 && abs(late - 47_040) <= 4, "audio around a pause was lost: \(early), \(late)")
+        try require(abs(early - 47_040) <= tolerance && abs(late - 47_040) <= tolerance, "audio around a pause was lost: \(early), \(late)")
     }
 
     /// If the devices stop delivering just before a pause, everything captured
@@ -134,7 +137,8 @@ enum RecoverySelfTest {
         let before = Set(try fm.contentsOfDirectory(atPath: directory.path))
         try session.start()
         send(from: 100)
-        session.setPaused(true, at: 101)
+        // Late enough that the pause margin does not reach the captured audio.
+        session.setPaused(true, at: 101.1)
         usleep(3_500_000)
         let journals = try fm.contentsOfDirectory(atPath: directory.path)
             .filter { $0.hasPrefix(RecordingJournal.prefix) && !before.contains($0) }
@@ -151,6 +155,25 @@ enum RecoverySelfTest {
         try require(problems.isEmpty, "resuming after a stall failed: \(problems)")
         let length = try AVAudioFile(forReading: URL(fileURLWithPath: saved ?? "")).length
         try require(abs(length - 95_040) <= 4, "recording has \(length) frames after a stalled pause instead of 95040")
+    }
+
+    /// Without room for a WAV, nothing is written and the checkpoints are kept.
+    private static func fullDisk(directory: URL) throws {
+        let fm = FileManager.default
+        let journal = try RecordingJournal.create(directory: directory, base: "FullDisk", format: .m4a, bitrate: 96, input: format)
+        try writeSeconds(2, value: 0.1, to: journal)
+        try journal.seal(event: { _ in })
+        let actual = journal.freeSpace
+        journal.freeSpace = { _ in 1_000_000 }
+        var message = ""
+        do { _ = try journal.export(asWAV: true) } catch { message = error.localizedDescription }
+        try require(message.contains("Not enough disk space"), "a WAV export started on a full disk")
+        let names = try fm.contentsOfDirectory(atPath: journal.folder.path)
+        try require(names.contains("segment-00000001.wav") && !names.contains { $0.hasPrefix("export-") },
+                    "a full disk lost checkpoints or left a partial export")
+        journal.freeSpace = actual
+        let saved = try journal.export(asWAV: true)
+        try require(saved.path.hasSuffix(".wav"), "export failed after freeing space")
     }
 
     /// Damaged metadata must not be reported as a recording without audio.
@@ -293,7 +316,10 @@ enum RecoverySelfTest {
         try unreadable(directory: directory)
         try formatChange(directory: directory)
         try mixedPause(directory: directory)
+        try mixedPause(directory: directory, lost: 0.01)
+        try mixedPause(directory: directory, lost: 0.019)
+        try fullDisk(directory: directory)
         try stalledPause(directory: directory)
-        print("PASS: crash recovery, journal lock, checkpoint seam, collision protection, tail retention, normal formats, headset rates, unreadable metadata, mid-recording format changes, mixed pause boundaries and stalled pauses.")
+        print("PASS: crash recovery, journal lock, checkpoint seam, collision protection, tail retention, normal formats, headset rates, unreadable metadata, mid-recording format changes, mixed pause boundaries, stalled pauses and a full disk.")
     }
 }
