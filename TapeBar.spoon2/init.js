@@ -1,6 +1,6 @@
 "use strict";
 
-const VERSION = "0.7.1";
+const VERSION = "0.7.2";
 
 const helper = __dirname + "/TapeBarHelper.app/Contents/MacOS/TapeBar";
 const settingsPath = hs.appinfo.configDir + "/tapebar-settings.json";
@@ -94,6 +94,8 @@ function makeController() {
   let monitorTimer = null, captureStarted = null, signalSeen = false, warningRaised = false;
   let lastWarning = null, silentFiles = 0, filesSaved = 0, encodingWarning = null;
   let mix = null, micLost = false, mixSummary = null, mixTime = 0, actualMicrophone = null;
+  // The selected application has not played anything yet, and when it first did.
+  let waitingForApp = false, playbackSince = null;
   let microphones = [], defaultMicUID = null, microphoneListAt = null, microphoneListError = null;
   let micListLoading = false, micListGeneration = 0;
   let permissionDialog = null, permissionDialogOpen = false, dialogGeneration = 0;
@@ -308,6 +310,8 @@ function makeController() {
   function captureIssue(now = Date.now()) {
     if (!task || !["Recording", "Listening for sound", "Waiting for sound"].includes(phase) ||
         captureStarted === null || now - captureStarted < signalGraceMS) return null;
+    // An application on its own delivers nothing until it plays.
+    if (!mixed() && (waitingForApp || (playbackSince !== null && now - playbackSince < signalGraceMS))) return null;
     if (!packetTime || now - packetTime > 5000) return "No recent audio buffers";
     if (!signalSeen && db !== null && db <= signalFloor) return "No audio signal detected yet";
     return null;
@@ -332,6 +336,13 @@ function makeController() {
       Date.now()-mixTime <= 5000 && mix.speakerSeen && mix.speakerRecent === false ? "Playback stopped arriving" : null;
   }
 
+  // Which inputs of a mixed recording have been silent since they could be heard.
+  function silentInputs(now = Date.now()) {
+    if (!mixed() || !mix || now-mixTime > 5000 || captureStarted === null || now-captureStarted < signalGraceMS) return null;
+    const playback = !mix.speakerSeen && !waitingForApp && now-(playbackSince ?? captureStarted) >= signalGraceMS;
+    return playback || !mix.micSeen ? {playback, microphone:!mix.micSeen} : null;
+  }
+
   function updateMonitor() {
     const issue = captureIssue(), lost = microphoneIssue();
     if (lost && !micLost) notice(lost + ". Check your input device.");
@@ -353,9 +364,7 @@ function makeController() {
     if (!menuBar) return;
     const waiting = phase === "Listening for sound" || phase === "Waiting for sound";
     const captureProblem = captureIssue();
-    const mixProblem = mixed() && ["Recording","Listening for sound","Waiting for sound"].includes(phase) &&
-      captureStarted !== null && Date.now()-captureStarted >= signalGraceMS && mix &&
-      Date.now()-mixTime <= 5000 && (!mix.speakerSeen || !mix.micSeen) ? "One or both call inputs have no signal yet" : null;
+    const mixProblem = ["Recording","Listening for sound","Waiting for sound"].includes(phase) && silentInputs() ? "One or both call inputs have no signal yet" : null;
     const issue = captureProblem || microphoneIssue() || playbackIssue() || mixProblem;
     const recent = packetTime && Date.now() - packetTime <= 5000;
     let symbol = "tapebar-cassette", fallback = "♪", title = "", color = null;
@@ -510,7 +519,7 @@ function makeController() {
     }
 
     lastError = null; lastWarning = null; db = null; seconds = 0; packetTime = 0; lastFile = null;
-    captureStarted = null; signalSeen = false; warningRaised = false; silentFiles = 0; filesSaved = 0; encodingWarning = null; mix = null; micLost = false; mixSummary = null; mixTime = 0; actualMicrophone = null;
+    captureStarted = null; signalSeen = false; warningRaised = false; silentFiles = 0; filesSaved = 0; encodingWarning = null; mix = null; micLost = false; mixSummary = null; mixTime = 0; actualMicrophone = null; waitingForApp = false; playbackSince = null;
     checkpointSeconds = null; diskWarning = null;
     currentMode = mode === "schedule" ? "manual" : mode; phase = "Starting…"; render();
     const args = ["--source",settings.source,"--format",settings.format,"--directory",settings.directory,
@@ -553,6 +562,12 @@ function makeController() {
           // The recording continues, so tell the user now rather than at the end.
           if (msg.event === "inputChanged" && typeof msg.message === "string") notice(msg.message);
           if (msg.event === "diagnostic" && typeof msg.message === "string") console.log("TapeBar: " + msg.message);
+          if (msg.event === "playbackWaiting") {
+            waitingForApp = msg.waiting === true;
+            if (waitingForApp) notice((settings.appName || "The application") + " is not playing audio yet. " +
+              (mixed() ? "Recording your microphone; playback joins when it starts." : "Recording begins when it does."));
+            else playbackSince = Date.now();
+          }
           if (msg.event === "mixMeter") { mix = msg; mixTime = Date.now(); }
           if (msg.event === "mixSummary") mixSummary = msg;
           if (msg.event === "warning" && typeof msg.message === "string") {
@@ -783,13 +798,14 @@ function makeController() {
       if (diskWarning) result.push(info("Low disk space"));
 
       if (usesMicrophone() && actualMicrophone) result.push(info("Input device: " + actualMicrophone.name + (actualMicrophone.isDefault ? " (system default at start)" : "")));
+      if (waitingForApp) result.push(info("Waiting for " + (settings.appName || "the application") + " to play audio"));
       result.push(info(recent ? meterBar(db) + "  " + Math.round(db) + " dBFS" : "Awaiting audio"));
       if (mixed()) {
         const fresh = mix && Date.now()-mixTime < 5000;
         result.push(info(fresh && mix.speakerRecent ? "Playback  " + meterBar(mix.speakerDB) + " " + Math.round(mix.speakerDB) + " dBFS" : "Playback: awaiting audio"));
         result.push(info(fresh && mix.micRecent ? "Mic         " + meterBar(mix.micDB) + " " + Math.round(mix.micDB) + " dBFS" : "Mic: awaiting audio"));
-        if (captureStarted !== null && Date.now()-captureStarted>=signalGraceMS && fresh && (!mix.speakerSeen || !mix.micSeen))
-          result.push(info(!mix.speakerSeen && !mix.micSeen ? "Neither input has a signal yet" : !mix.speakerSeen ? "No playback signal yet" : "No microphone signal yet"));
+        const silent = silentInputs();
+        if (silent) result.push(info(silent.playback && silent.microphone ? "Neither input has a signal yet" : silent.playback ? "No playback signal yet" : "No microphone signal yet"));
       }
       const issue = captureIssue();
       if (issue) {

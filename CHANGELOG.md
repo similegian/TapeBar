@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.7.2
+
+- You can start recording an application before it plays anything, for example before a call connects. TapeBar records your microphone meanwhile, and the application joins when it starts to play. Before, the recording did not start.
+
 ## 0.7.1
 
 - Recovered recordings remember whether the two sides are on separate channels, so `onSaved` can still label who is speaking after an interruption.
