@@ -7,8 +7,8 @@ import Darwin
 /// Each source retains its own clock; a short reorder window handles different
 /// callback sizes and scheduling latency, with silence used for missing intervals.
 final class MixedCapture: CaptureSource {
-    private let system: SystemCapture
-    private let microphone: TimedCaptureSource
+    private let system: CaptureSource
+    private let microphone: CaptureSource
     private let queue = DispatchQueue(label: "tapebar.mixer", qos: .userInitiated)
     private let slots = DispatchSemaphore(value: 192)
     private let overflowLock = NSLock()
@@ -20,7 +20,7 @@ final class MixedCapture: CaptureSource {
     private let rate = 48_000.0
     private let holdFrames: Int64 = 24_000 // 500 ms of reorder latency, not added to the saved timeline
     private let maxBacklog: Int64 = 48_000 * 5
-    private var output: BufferHandler?
+    private var output: TimedBufferHandler?
     private var origin: TimeInterval?
     private var running = false
     private var ready = false
@@ -35,15 +35,23 @@ final class MixedCapture: CaptureSource {
     private var lastIngest: UInt64?
     private let event: ([String: Any]) -> Void
 
-    init(application: RunningApp?, microphoneUID: String?, speakerGain: Float, micGain: Float,
+    convenience init(application: RunningApp?, microphoneUID: String?, speakerGain: Float, micGain: Float,
+                     event: @escaping ([String: Any]) -> Void) {
+        self.init(system: SystemCapture(application: application, event: event),
+                  microphone: makeMicrophoneCapture(uid: microphoneUID, event: event),
+                  speakerGain: speakerGain, micGain: micGain, event: event)
+    }
+
+    /// Separate inputs let the native self-test run the mixer without devices.
+    init(system: CaptureSource, microphone: CaptureSource, speakerGain: Float, micGain: Float,
          event: @escaping ([String: Any]) -> Void) {
-        system = SystemCapture(application: application, event: event)
-        microphone = makeMicrophoneCapture(uid: microphoneUID, event: event)
+        self.system = system
+        self.microphone = microphone
         mixer = TimelineMixer(speakerGain: speakerGain, micGain: micGain)
         self.event = event
     }
 
-    func start(handler: @escaping BufferHandler) throws {
+    func startTimed(handler: @escaping TimedBufferHandler) throws {
         queue.sync { output = handler; running = true }
         do {
             // Start microphone first. Permission is already granted by Driver.
@@ -144,7 +152,7 @@ final class MixedCapture: CaptureSource {
 
     private func drain(flush: Bool) {
         // After a failure, what was already captured is still written on stop.
-        guard running, ready, flush || !failed, let end = mixer.latestEnd else { return }
+        guard running, ready, flush || !failed, let origin, let end = mixer.latestEnd else { return }
         let limit = flush ? end : end-holdFrames
         while let cursor = mixer.cursor, cursor < limit {
             let available = limit-cursor
@@ -157,7 +165,7 @@ final class MixedCapture: CaptureSource {
             }
             buffer.frameLength = AVAudioFrameCount(n)
             for i in 0..<n { data[0][i] = block.left[i]; data[1][i] = block.right[i] }
-            output?(buffer)
+            output?(buffer, origin + Double(block.start)/rate)
         }
     }
 

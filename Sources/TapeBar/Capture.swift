@@ -4,22 +4,20 @@ import CoreAudio
 import Foundation
 import Darwin
 
-typealias BufferHandler = (AVAudioPCMBuffer) -> Void
+/// A buffer and the host time, in seconds, at which its first frame was captured.
 typealias TimedBufferHandler = (AVAudioPCMBuffer, TimeInterval) -> Void
+
+func hostNow() -> TimeInterval { AVAudioTime.seconds(forHostTime: mach_absolute_time()) }
 
 func packetStart(_ hostTime: UInt64?, buffer: AVAudioPCMBuffer) -> TimeInterval {
     if let hostTime, hostTime > 0 { return AVAudioTime.seconds(forHostTime: hostTime) }
     // Fallback only if the audio driver does not provide a host timestamp.
-    return AVAudioTime.seconds(forHostTime: mach_absolute_time())
-        - Double(buffer.frameLength) / buffer.format.sampleRate
+    return hostNow() - Double(buffer.frameLength) / buffer.format.sampleRate
 }
 
 protocol CaptureSource: AnyObject {
-    func start(handler: @escaping BufferHandler) throws
-    func stop()
-}
-protocol TimedCaptureSource: CaptureSource {
     func startTimed(handler: @escaping TimedBufferHandler) throws
+    func stop()
 }
 
 private func address(_ selector: AudioObjectPropertySelector) -> AudioObjectPropertyAddress {
@@ -122,7 +120,7 @@ private func copyPCM(_ source: UnsafePointer<AudioBufferList>, format: AVAudioFo
 /// that capture never depends on a device that has gone or changed format. This
 /// costs about 0.1 s of playback. Note that macOS itself pauses media players
 /// when a headset disconnects, which looks the same as lost playback.
-final class SystemCapture: TimedCaptureSource {
+final class SystemCapture: CaptureSource {
     private static let settleSeconds = 0.5
     private static let retrySeconds = 2.0
     private static let stallSeconds = 5.0
@@ -153,10 +151,6 @@ final class SystemCapture: TimedCaptureSource {
     init(application: RunningApp?, event: @escaping ([String: Any]) -> Void) {
         self.application = application
         self.event = event
-    }
-
-    func start(handler: @escaping BufferHandler) throws {
-        try startTimed { buffer, _ in handler(buffer) }
     }
 
     func startTimed(handler: @escaping TimedBufferHandler) throws {

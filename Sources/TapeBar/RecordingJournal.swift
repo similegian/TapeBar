@@ -256,7 +256,7 @@ final class RecordingJournal {
                 // Keep unrecognized/corrupt folders untouched, make them accessible.
                 if let folder = try? folderURL(directory: directory, id: id) {
                     result.append(["id": id, "name": "Unreadable recovery " + String(id.prefix(8)),
-                                   "checkpoints": 0, "path": folder.path, "unsealed": true])
+                                   "checkpoints": 0, "path": folder.path, "unsealed": true, "unreadable": true])
                 }
             }
         }

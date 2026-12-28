@@ -24,6 +24,10 @@ final class RecordingSession {
     private var diagnostics = SignalDiagnostics()
     private var totalSeconds = 0.0
     private var state: Phase
+    // Set as soon as the user pauses, ahead of audio still waiting in the queue.
+    private let pauseLock = NSLock()
+    private var pauses = PauseTimeline()
+    private var writingPaused = false
     private var lastMeter = Date.distantPast
     private var closed = false
 
@@ -49,11 +53,11 @@ final class RecordingSession {
 
     func start() throws {
         try FileManager.default.createDirectory(at: configuration.directory, withIntermediateDirectories: true)
-        try source.start { [weak self] buffer in self?.enqueue(buffer) }
+        try source.startTimed { [weak self] buffer, time in self?.enqueue(buffer, time) }
         queue.async { self.publishState() }
     }
 
-    private func enqueue(_ buffer: AVAudioPCMBuffer) {
+    private func enqueue(_ buffer: AVAudioPCMBuffer, _ time: TimeInterval) {
         guard slots.wait(timeout: .now()) == .success else {
             overflowLock.lock()
             let first = !overflowReported
@@ -68,7 +72,20 @@ final class RecordingSession {
             defer { self.slots.signal() }
             guard !self.closed else { return }
             do {
-                if let normalized = try self.normalizer.normalize(buffer) { try self.consume(normalized) }
+                self.pauseLock.lock(); let pauses = self.pauses; self.pauseLock.unlock()
+                for run in pauses.runs(start: time, frames: Int(buffer.frameLength), sampleRate: buffer.format.sampleRate) {
+                    if run.recorded == self.writingPaused {
+                        // Crossing a pause boundary. All audio from before a pause
+                        // has been written by now, so it can be sealed.
+                        self.writingPaused = !run.recorded
+                        self.normalizer.reset()
+                        if self.writingPaused { try self.journal?.seal(event: self.event) }
+                    }
+                    let part = try self.slice(buffer, run)
+                    if let normalized = try self.normalizer.normalize(part) {
+                        try self.consume(normalized, recorded: run.recorded)
+                    }
+                }
             }
             catch { self.fail(error) }
         }
@@ -76,16 +93,31 @@ final class RecordingSession {
 
     private func publishState() { event(["event": "state", "state": state.rawValue]) }
 
-    func setPaused(_ paused: Bool) {
+    /// Audio captured before `time` is still written, however late it arrives.
+    func setPaused(_ paused: Bool, at time: TimeInterval = hostNow()) {
+        guard configuration.trigger != .sound else { return }
+        pauseLock.lock(); pauses.set(paused: paused, at: time); pauseLock.unlock()
         queue.async {
-            guard !self.closed, self.configuration.trigger != .sound else { return }
-            if paused && self.state == .recording {
-                do { try self.journal?.seal(event: self.event) }
-                catch { self.fail(error); return }
-                self.state = .paused; self.publishState()
-            }
-            if !paused && self.state == .paused { self.state = .recording; self.publishState() }
+            let next: Phase = paused ? .paused : .recording
+            guard !self.closed, self.state != next else { return }
+            self.state = next; self.publishState()
         }
+    }
+
+    private func slice(_ buffer: AVAudioPCMBuffer, _ run: PauseTimeline.Run) throws -> AVAudioPCMBuffer {
+        if run.count == Int(buffer.frameLength) { return buffer }
+        guard let part = AVAudioPCMBuffer(pcmFormat: buffer.format, frameCapacity: AVAudioFrameCount(run.count)),
+              let from = buffer.floatChannelData, let to = part.floatChannelData else {
+            throw RecorderError.message("Could not split audio at a pause.")
+        }
+        part.frameLength = AVAudioFrameCount(run.count)
+        let channels = Int(buffer.format.channelCount)
+        if buffer.format.isInterleaved {
+            to[0].update(from: from[0] + run.offset * channels, count: run.count * channels)
+        } else {
+            for c in 0..<channels { to[c].update(from: from[c] + run.offset, count: run.count) }
+        }
+        return part
     }
 
     private func level(_ buffer: AVAudioPCMBuffer) -> Double {
@@ -122,7 +154,7 @@ final class RecordingSession {
         preRollSeconds = 0
     }
 
-    private func consume(_ buffer: AVAudioPCMBuffer) throws {
+    private func consume(_ buffer: AVAudioPCMBuffer, recorded: Bool) throws {
         let db = level(buffer)
         diagnostics.observeCapture(db)
         if configuration.trigger == .sound {
@@ -147,7 +179,7 @@ final class RecordingSession {
                 state = .autoPaused
                 publishState()
             }
-        } else if state == .recording {
+        } else if recorded {
             try write(buffer, levelDB: db)
         }
 

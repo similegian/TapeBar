@@ -12,6 +12,9 @@ final class FormatNormalizer {
 
     init(compressed: Bool) { self.compressed = compressed }
 
+    /// Forget audio held back by the resampler, so none of it crosses a pause.
+    func reset() { converter?.reset() }
+
     /// Returns nil if the converter needs more input before producing audio.
     func normalize(_ buffer: AVAudioPCMBuffer) throws -> AVAudioPCMBuffer? {
         if target == nil {

@@ -16,6 +16,15 @@ fi
 echo "Recovering after simulated crash..."
 "$helper" --test-recovery-verify "$dir"
 
+echo "Checking that --version is only a command on its own..."
+# Without a directory the helper reports an error and exits 1. No capture.
+status=0
+output=$("$helper" --template --version) || status=$?
+if [[ "$status" != 1 || "$output" != *'"event":"error"'* ]]; then
+  echo "A filename template of --version was treated as a command: $output" >&2
+  exit 1
+fi
+
 echo "Checking that a closed Hammerspoon pipe does not kill the helper..."
 # An invalid option makes the helper write one event and exit 1. No capture.
 { sleep 0.3; status=0; "$helper" --source invalid || status=$?; echo "$status" > "$dir/pipe-status"; } | true

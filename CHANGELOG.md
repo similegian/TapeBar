@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.5.2
+
+- Fixed pausing a mixed recording: the last half second before a pause was lost, and about half a second captured before resuming was recorded. Pauses now follow the time audio was captured, for every source.
+- With several copies of an application running, the one you select is recorded. If that is ambiguous, TapeBar asks instead of guessing.
+- A helper crash while finishing is reported as an error that points to recovery, instead of "Saved" or "No audio was saved".
+- Interrupted recordings with damaged details are no longer described as having no checkpoints. The menu says that the folder may contain playable audio.
+- Corrected the free space needed for a two-hour recording: 6 GB for both formats.
+- A filename template of `--version` no longer prevents recording.
+
 ## 0.5.1
 
 - M4A is the default format, at 96 kbps. The bitrate menu says what each setting is for.
