@@ -110,8 +110,8 @@ test("Manual recording, fragmented JSON, live meter, pause, resume and stop",()=
   assert.equal(menus[0].icon.template,true);
   assert.equal(menus[0].icon.size.width,20);
   assert.equal(menus[0].icon.size.height,15);
-  assert.equal(menus[0].menu()[0].title,"TapeBar v0.7.1");
-  assert.equal(app.status().version,"0.7.1");
+  assert.equal(menus[0].menu()[0].title,"TapeBar v0.7.2");
+  assert.equal(app.status().version,"0.7.2");
   assert.equal(app.record(),true);
   assert.equal(app.record(),false);
   assert.equal(tasks.length,1);
@@ -123,7 +123,7 @@ test("Manual recording, fragmented JSON, live meter, pause, resume and stop",()=
   tasks[0].output("stdout",'{"event":"meter","db":');
   tasks[0].output("stdout",'-22,"seconds":65,"signalSeen":true}\n');
   assert.equal(menus[0].icon.symbol,"record.circle.fill");
-  assert.equal(menus[0].menu()[0].title,"TapeBar v0.7.1");
+  assert.equal(menus[0].menu()[0].title,"TapeBar v0.7.2");
   assert.equal(menus[0].titleColor.hex,"#FF453A");
   assert.match(menus[0].title,/01:05/);
   assert.ok(menus[0].menu().some(row=>row.title.includes("-22 dBFS")));
@@ -439,6 +439,50 @@ test("M4A failure keeps and reports the WAV",()=>{
   x.tasks[0].done(0,"exit");
   assert.equal(x.app.status().lastFile,"/tmp/recovery.wav");
   assert.match(x.app.status().lastWarning,/WAV recording was saved/);
+});
+test("Every version number matches spoon.json",()=>{
+  const read=p=>fs.readFileSync(path.join(__dirname,"..",p),"utf8");
+  const version=JSON.parse(read("TapeBar.spoon2/spoon.json")).version;
+  assert.equal(setup().app.status().version,version);
+  for (const plist of ["Resources/Info.plist","TapeBar.spoon2/TapeBarHelper.app/Contents/Info.plist"])
+    assert.ok(read(plist).includes("<key>CFBundleShortVersionString</key><string>"+version+"</string>"),plist);
+  assert.ok(read("Sources/TapeBar/main.swift").includes('"TapeBar helper '+version+'"'));
+  assert.ok(read("README.md").includes("**Version "+version+"**"));
+  assert.ok(read("CHANGELOG.md").includes("## "+version+"\n"));
+});
+test("Waiting for an application to play is shown, without a false warning",()=>{
+  const saved={permissionGuideSeen:true,source:"app-mic",appBundle:"test.player",appName:"Test Player"};
+  const x=setup({saved});
+  const rows=()=>x.menus[0].menu().map(row=>row.title).join("\n");
+  const meter=speakerSeen=>{
+    event(x.tasks[0],{event:"meter",db:-20,seconds:1,signalSeen:true});
+    event(x.tasks[0],{event:"mixMeter",speakerDB:-120,micDB:-20,speakerSeen,micSeen:true,speakerRecent:speakerSeen,micRecent:true});
+  };
+  x.app.record();
+  event(x.tasks[0],{event:"playbackWaiting",waiting:true});
+  event(x.tasks[0],{event:"state",state:"Recording"});
+  assert.match(x.alerts.at(-1),/Test Player is not playing audio yet. Recording your microphone/);
+  x.advance(60000); meter(false);
+  assert.match(rows(),/Waiting for Test Player to play audio/);
+  assert.doesNotMatch(rows(),/signal yet/);
+  assert.doesNotMatch(x.menus[0].title,/!/);
+  event(x.tasks[0],{event:"playbackWaiting",waiting:false});
+  assert.doesNotMatch(rows(),/Waiting for|signal yet/);
+  x.advance(9000); meter(false); // connected, but silent for too long
+  assert.match(rows(),/No playback signal yet/);
+  meter(true);
+  assert.doesNotMatch(rows(),/signal yet/);
+  // On its own the application delivers no buffers at all until it plays.
+  const y=setup({saved:{...saved,source:"app"}});
+  y.app.record();
+  event(y.tasks[0],{event:"playbackWaiting",waiting:true});
+  event(y.tasks[0],{event:"state",state:"Recording"});
+  const before=y.alerts.length;
+  y.advance(60000);
+  assert.equal(y.alerts.length,before);
+  event(y.tasks[0],{event:"playbackWaiting",waiting:false});
+  y.advance(9000);
+  assert.match(y.alerts.at(-1),/No recent audio buffers/);
 });
 test("onSaved gets each saved file once, with how it was recorded",()=>{
   const x=setup({saved:{permissionGuideSeen:true,source:"app-mic",appBundle:"test.player",appName:"Test Player",layout:"separate"}});

@@ -125,6 +125,9 @@ private func copyPCM(_ source: UnsafePointer<AudioBufferList>, format: AVAudioFo
 /// that capture never depends on a device that has gone or changed format. This
 /// costs about 0.1 s of playback. Note that macOS itself pauses media players
 /// when a headset disconnects, which looks the same as lost playback.
+///
+/// An application that has not played anything may have no audio process yet.
+/// Capture then waits for one, so a recording can start before a call does.
 final class SystemCapture: CaptureSource {
     private static let settleSeconds = 0.5
     private static let retrySeconds = 2.0
@@ -147,6 +150,8 @@ final class SystemCapture: CaptureSource {
     private var outputListener: AudioObjectPropertyListenerBlock?
     private var pendingReopen: DispatchWorkItem?
     private var reportedLoss = false
+    private var waiting = false
+    private var announcedWaiting = false
     private var monitor: Timer?
     private var openedAt = 0.0
     private var stallDelay = SystemCapture.stallSeconds
@@ -180,6 +185,7 @@ final class SystemCapture: CaptureSource {
     /// that it has stalled. Retry ever less often, and report it only once.
     private func checkForStall() {
         guard handler != nil, pendingReopen == nil else { return }
+        if waiting { attachIfReady(); return }
         clockLock.lock(); let heard = lastAudio; clockLock.unlock()
         if heard > openedAt {
             if Self.now() - heard < 1 { recovered() }
@@ -190,6 +196,14 @@ final class SystemCapture: CaptureSource {
             stallDelay = min(Self.maxRetrySeconds, stallDelay * 2)
         }
         event(["event": "diagnostic", "message": "Playback capture stopped delivering audio; reconnecting."])
+        reopen(after: 0)
+    }
+
+    /// Called when the list of audio processes changes, and every second in case
+    /// a change was missed.
+    private func attachIfReady() {
+        guard waiting, handler != nil, pendingReopen == nil, let app = application,
+              let objects = try? processObjects(), !audioObjects(of: app, in: objects).isEmpty else { return }
         reopen(after: 0)
     }
 
@@ -216,7 +230,8 @@ final class SystemCapture: CaptureSource {
             self.close()
             do {
                 try self.open(handler)
-                self.event(["event": "diagnostic", "message": "Playback capture reconnected."])
+                if !self.waiting { self.event(["event": "diagnostic", "message": "Playback capture connected."]) }
+                else if !self.announcedWaiting { self.reportLoss() }
             } catch {
                 self.event(["event": "diagnostic", "message": "Could not reconnect playback capture: " + error.localizedDescription])
                 self.reportLoss()
@@ -242,13 +257,15 @@ final class SystemCapture: CaptureSource {
     }
 
     private func open(_ handler: @escaping TimedBufferHandler) throws {
+        waiting = false
         do {
             let objects = try processObjects()
             let description: CATapDescription
             if let app = application {
                 let selected = audioObjects(of: app, in: objects)
-                guard !selected.isEmpty else {
-                    throw RecorderError.message("No Core Audio process found for \(app.name). Start playing audio in that application and try again.")
+                if selected.isEmpty {
+                    wait()
+                    return
                 }
                 description = CATapDescription(stereoMixdownOfProcesses: selected)
                 tapped = Set(selected)
@@ -293,10 +310,26 @@ final class SystemCapture: CaptureSource {
             started = true
             openedAt = Self.now()
             observeChanges(description)
+            if announcedWaiting {
+                announcedWaiting = false
+                event(["event": "playbackWaiting", "waiting": false])
+            }
         } catch {
             close()
             throw error
         }
+    }
+
+    private func wait() {
+        waiting = true
+        listen(AudioObjectID(kAudioObjectSystemObject), kAudioHardwarePropertyProcessObjectList) { [weak self] in
+            DispatchQueue.main.async { self?.attachIfReady() }
+        }
+        // If it was playing before, this is a loss rather than a late start.
+        clockLock.lock(); let heard = lastAudio; clockLock.unlock()
+        guard heard == 0, !announcedWaiting else { return }
+        announcedWaiting = true
+        event(["event": "playbackWaiting", "waiting": true])
     }
 
     /// Best effort: if a listener or an update fails, capture simply continues

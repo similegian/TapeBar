@@ -203,6 +203,44 @@ enum RecoverySelfTest {
         try require(leak < -50, "the sides leak into each other at \(leak) dB (\(label))")
     }
 
+    /// A recording can start before the application plays anything. Its audio must
+    /// then join at the right moment, without disturbing the microphone.
+    private static func latePlayback(directory: URL) throws {
+        let speaker = ManualSource(), microphone = ManualSource()
+        let lock = NSLock()
+        var problems: [String] = []
+        var saved: String?
+        let record: ([String: Any]) -> Void = { message in
+            lock.lock()
+            if let name = message["event"] as? String, ["error", "warning"].contains(name) { problems.append(name) }
+            saved = message["path"] as? String ?? saved
+            lock.unlock()
+        }
+        let config = RecordingConfiguration(source: .systemMic, application: nil, microphoneUID: nil, trigger: .manual,
+            format: .wav, directory: directory, filenameTemplate: "LatePlayback", bitrate: 96, speakerGain: 0.5, micGain: 0.5,
+            layout: .separate, threshold: -35, quietSeconds: 3, silenceAction: .split, durationMinutes: 0, scheduledDate: Date())
+        let mixed = MixedCapture(system: speaker, microphone: microphone, speakerGain: 0.5, micGain: 0.5, layout: .separate, event: record)
+        let session = try RecordingSession(config, testSource: mixed, event: record)
+        try session.start()
+        for block in 0..<80 {
+            let time = 100 + Double(block) / 10
+            microphone.send(level: 0.1, at: time)
+            if block >= 60 { speaker.send(level: 0.3, at: time) }
+            usleep(2_000)
+        }
+        session.stop()
+        try require(problems.isEmpty, "playback that starts late failed: \(problems)")
+        let file = try AVAudioFile(forReading: URL(fileURLWithPath: saved ?? ""), commonFormat: .pcmFormatFloat32, interleaved: false)
+        try require(abs(file.length - 384_000) <= 4, "a recording with late playback has \(file.length) frames instead of 384000")
+        let audio = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: AVAudioFrameCount(file.length))!
+        try file.read(into: audio)
+        let left = audio.floatChannelData![0], right = audio.floatChannelData![1]
+        let frames = Int(audio.frameLength)
+        let start = (0..<frames).first { abs(right[$0]) > 0.01 } ?? frames
+        try require(abs(start - 288_000) <= 4, "late playback starts at frame \(start) instead of 288000")
+        try require((4..<frames - 4).allSatisfy { abs(left[$0] - 0.1) < 0.01 }, "late playback disturbed the microphone")
+    }
+
     /// If the devices stop delivering just before a pause, everything captured
     /// must still be sealed, and recording must continue after resuming.
     private static func stalledPause(directory: URL) throws {
@@ -420,8 +458,9 @@ enum RecoverySelfTest {
             try separateSides(directory: directory, format: .m4a, bitrate: bitrate, recovered: false)
         }
         try separateSides(directory: directory, format: .m4a, bitrate: 96, recovered: true)
+        try latePlayback(directory: directory)
         try fullDisk(directory: directory)
         try stalledPause(directory: directory)
-        print("PASS: crash recovery, journal lock, checkpoint seam, collision protection, tail retention, normal formats, headset rates, unreadable metadata, mid-recording format changes, mixed pause boundaries, separate sides, stalled pauses and a full disk.")
+        print("PASS: crash recovery, journal lock, checkpoint seam, collision protection, tail retention, normal formats, headset rates, unreadable metadata, mid-recording format changes, mixed pause boundaries, separate sides, late playback, stalled pauses and a full disk.")
     }
 }
