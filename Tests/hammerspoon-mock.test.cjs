@@ -5,7 +5,7 @@ const path = require("node:path");
 const source = fs.readFileSync(path.join(__dirname,"../TapeBar.spoon2/init.js"),"utf8");
 
 function setup(options = {}) {
-  const menus = [], tasks = [], alerts = [], timers = [], writes = [], reads = [], runs = [], hotkeys = [], dialogs = [];
+  const menus = [], tasks = [], alerts = [], timers = [], writes = [], reads = [], runs = [], hotkeys = [], dialogs = [], errors = [];
   let prompt, clock = new Date(2026, 11, 28, 12, 0, 0).getTime();
   class FakeDate extends Date {
     constructor(...args) { super(...(args.length ? args : [clock])); }
@@ -71,7 +71,7 @@ function setup(options = {}) {
       }
     }
   };
-  const context={hs,Date:FakeDate,console:{log(){},warn(){},error(){}},module:{exports:{}},__dirname:"/test/TapeBar.spoon2"};
+  const context={hs,Date:FakeDate,console:{log(){},warn(){},error:(...a)=>errors.push(a.join(" "))},module:{exports:{}},__dirname:"/test/TapeBar.spoon2"};
   if (!options.noIcons) {
     context.HSImage={
       fromSymbol:name=>options.missingNativeTape && name==="recordingtape" ? null : {symbol:name},
@@ -94,7 +94,7 @@ function setup(options = {}) {
   vm.runInNewContext(source,context);
   const app=context.module.exports;
   app.start();
-  return {app, menus,tasks,alerts,timers,writes,reads,runs,hotkeys,dialogs, prompt:()=>prompt,
+  return {app, menus,tasks,alerts,timers,writes,reads,runs,hotkeys,dialogs,errors, prompt:()=>prompt,
     advance(ms){clock+=ms; for (const t of [...timers]) if(!t.stopped) t.fn();},
     setClock(ms){clock+=ms;}};
 }
@@ -110,8 +110,8 @@ test("Manual recording, fragmented JSON, live meter, pause, resume and stop",()=
   assert.equal(menus[0].icon.template,true);
   assert.equal(menus[0].icon.size.width,20);
   assert.equal(menus[0].icon.size.height,15);
-  assert.equal(menus[0].menu()[0].title,"TapeBar v0.6.0");
-  assert.equal(app.status().version,"0.6.0");
+  assert.equal(menus[0].menu()[0].title,"TapeBar v0.7.0");
+  assert.equal(app.status().version,"0.7.0");
   assert.equal(app.record(),true);
   assert.equal(app.record(),false);
   assert.equal(tasks.length,1);
@@ -123,7 +123,7 @@ test("Manual recording, fragmented JSON, live meter, pause, resume and stop",()=
   tasks[0].output("stdout",'{"event":"meter","db":');
   tasks[0].output("stdout",'-22,"seconds":65,"signalSeen":true}\n');
   assert.equal(menus[0].icon.symbol,"record.circle.fill");
-  assert.equal(menus[0].menu()[0].title,"TapeBar v0.6.0");
+  assert.equal(menus[0].menu()[0].title,"TapeBar v0.7.0");
   assert.equal(menus[0].titleColor.hex,"#FF453A");
   assert.match(menus[0].title,/01:05/);
   assert.ok(menus[0].menu().some(row=>row.title.includes("-22 dBFS")));
@@ -440,6 +440,26 @@ test("M4A failure keeps and reports the WAV",()=>{
   assert.equal(x.app.status().lastFile,"/tmp/recovery.wav");
   assert.match(x.app.status().lastWarning,/WAV recording was saved/);
 });
+test("onSaved gets each saved file once, with how it was recorded",()=>{
+  const x=setup({saved:{permissionGuideSeen:true,source:"app-mic",appBundle:"test.player",appName:"Test Player",layout:"separate"}});
+  const got=[];
+  x.app.record(); // nothing is set yet, which is the normal case
+  event(x.tasks[0],{event:"saved",path:"/tmp/0.m4a",hasSignal:true});
+  x.tasks[0].done(0,"exit");
+  x.app.onSaved=r=>got.push({...r});
+  x.app.arm();
+  event(x.tasks[1],{event:"encoding"});
+  assert.equal(got.length,0);
+  event(x.tasks[1],{event:"saved",path:"/tmp/1.m4a",hasSignal:true}); // a split; recording continues
+  event(x.tasks[1],{event:"saved",path:"/tmp/2.m4a",hasSignal:false});
+  x.tasks[1].done(0,"exit");
+  const details={source:"app-mic",app:"Test Player",layout:"separate",recovered:false};
+  assert.deepEqual(got,[{path:"/tmp/1.m4a",...details,hasSignal:true},{path:"/tmp/2.m4a",...details,hasSignal:false}]);
+  find(find(x.menus[0].menu(),"Source:").menu,"Microphone").fn();
+  x.app.record();
+  event(x.tasks[2],{event:"saved",path:"/tmp/3.m4a",hasSignal:true});
+  assert.deepEqual(got[2],{path:"/tmp/3.m4a",source:"mic",app:null,layout:null,hasSignal:true,recovered:false});
+});
 test("Separate channels are offered for mixed sources only, remembered and sent to the helper",()=>{
   const x=setup();
   const menu=()=>x.menus[0].menu();
@@ -732,6 +752,46 @@ async function asyncTest(name, fn) { await fn(); count++; console.log("PASS " + 
     assert.equal(x.app.status().lastFile,"/tmp/Call.m4a");
     assert.equal(x.app.status().recoveries,0);
     assert.match(x.alerts.at(-1),/Recovered Call.m4a/);
+  });
+
+  await asyncTest("onSaved also gets recovered recordings, but not failed recoveries", async () => {
+    const item={id:"id1",name:"Call.m4a",checkpoints:2,path:"/tmp/journal",unsealed:false};
+    let result={error:"Not enough disk space"};
+    const x=setup({recoveries:()=>[item],recover:()=>result});
+    const got=[];
+    x.app.onSaved=r=>got.push({...r});
+    const recover=()=>find(find(x.menus[0].menu(),"Recover interrupted recording").menu[0].menu,"Recover recording").fn();
+    await settle(); recover(); await settle();
+    assert.equal(got.length,0);
+    result={path:"/tmp/Call.m4a"};
+    recover(); await settle();
+    assert.deepEqual(got,[{path:"/tmp/Call.m4a",source:null,app:null,layout:null,hasSignal:null,recovered:true}]);
+  });
+
+  await asyncTest("A failing onSaved is logged and does not affect the recording", async () => {
+    for (const bad of [()=>{throw new Error("sync");},async()=>{throw new Error("async");},()=>Promise.reject(),"text"]) {
+      const x=setup();
+      x.app.onSaved=bad;
+      x.app.record();
+      event(x.tasks[0],{event:"state",state:"Recording"});
+      event(x.tasks[0],{event:"saved",path:"/tmp/call.m4a",hasSignal:true});
+      await settle();
+      assert.equal(x.errors.length,1);
+      assert.match(x.errors[0],/onSaved failed/);
+      assert.equal(x.app.status().phase,"Recording");
+      x.tasks[0].done(0,"exit");
+      assert.equal(x.app.status().lastError,null);
+      assert.match(x.alerts.at(-1),/Saved call.m4a/);
+    }
+  });
+
+  await asyncTest("A command that fails in onSaved is logged with its own error text", async () => {
+    const x=setup();
+    x.app.onSaved=async()=>{throw Object.assign(new Error("whisper-cli exited with status 3"),{stderr:"error: model file not found\n"});};
+    x.app.record();
+    event(x.tasks[0],{event:"saved",path:"/tmp/call.m4a",hasSignal:true});
+    await settle();
+    assert.match(x.errors[0],/exited with status 3\nerror: model file not found$/);
   });
 
   await asyncTest("Failed recovery preserves the offer and allows retry as WAV", async () => {

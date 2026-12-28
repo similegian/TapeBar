@@ -8,7 +8,7 @@ A free, open-source menu-bar audio recorder for macOS, powered by [Hammerspoon 2
 
 No subscriptions. No accounts. No cloud processing. Your recordings stay on your Mac.
 
-**Version 0.6.0** · MIT licence · Hammerspoon 2 · macOS 27 or later
+**Version 0.7.0** · MIT licence · Hammerspoon 2 · macOS 27 or later
 
 <img src="assets/menu.png" alt="TapeBar menu with recording controls, audio source, microphone, format and recovery options" width="401">
 
@@ -21,6 +21,7 @@ No subscriptions. No accounts. No cloud processing. Your recordings stay on your
 - **M4A or WAV:** small M4A files with a choice of bitrate, or lossless WAV for editing. Nothing extra to install.
 - **Crash recovery:** continuously write local PCM checkpoints, seal about every 10 seconds, and recover interrupted recordings from the menu. Low-space warnings and a conservative automatic stop protect recorded audio.
 - **Custom filename templates:** include the date, time, application, source, mode, file counter and more. Preview filenames and avoid collisions.
+- **Your own next step:** run a function in your Hammerspoon config for each saved recording, for example to [transcribe it on your Mac](docs/recording-guide.md#do-something-with-each-recording).
 - **At-a-glance controls:** an idle cassette icon, changing recording-state icons, a live level meter, signal warnings and optional global keyboard shortcuts.
 - **Local-only:** no virtual audio driver, telemetry, account, subscription or recording upload.
 
@@ -37,7 +38,7 @@ No subscriptions. No accounts. No cloud processing. Your recordings stay on your
    hs.spoons.use("TapeBar", { source: "similegian/TapeBar", start: true })
    ```
 
-3. Save the file and choose **Reload Config** from the Hammerspoon menu. The first time, TapeBar downloads in the background. A cassette icon then appears in the menu bar. Its menu starts with **TapeBar v0.6.0**.
+3. Save the file and choose **Reload Config** from the Hammerspoon menu. The first time, TapeBar downloads in the background. A cassette icon then appears in the menu bar. Its menu starts with **TapeBar v0.7.0**.
 
 **To update**, stop any recording, run `hs.spoons.update("TapeBar")` in the Hammerspoon 2 console and reload the config. macOS may ask for audio permissions again after an update.
 
@@ -144,7 +145,7 @@ This is general information, not legal advice.
 
 ## Release status
 
-TapeBar v0.6.0 is an early release. Version 0.5.4 was tested on a real call in its main use case: a 100-minute Messenger call in Brave, recorded to M4A with Application + microphone and a Bluetooth headset for both listening and speaking, with no problems and both sides in sync. Earlier versions were tested on a real Mac for system, application and default-microphone capture, sound trigger, mixed capture, per-app isolation, permissions and graceful reload.
+TapeBar v0.7.0 is an early release. Version 0.5.4 was tested on a real call in its main use case: a 100-minute Messenger call in Brave, recorded to M4A with Application + microphone and a Bluetooth headset for both listening and speaking, with no problems and both sides in sync. Earlier versions were tested on a real Mac for system, application and default-microphone capture, sound trigger, mixed capture, per-app isolation, permissions and graceful reload.
 
 Automated tests cover the menu controller, timing and mixing, file naming, crash recovery and export in every format. They use synthetic audio. Version 0.5.1 was also tested on a real Mac: switching to and from a Bluetooth headset while recording, Safari in application mode, sound detection, quitting Hammerspoon and a helper crash during a recording, and a ten-minute mixed recording with no measurable drift.
 

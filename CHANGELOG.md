@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.7.0
+
+- New `onSaved` setting: a function in your Hammerspoon config that TapeBar calls with each saved or recovered recording. The recording guide has an example that transcribes calls locally.
+
 ## 0.6.0
 
 - New **Channels** menu for recordings of playback and a microphone. Choose **Mic left, playback right** to keep the two sides of a call apart in one file, for editing or transcription. **Mixed** is still the default. The playback and microphone levels moved here from **Mix levels**.
