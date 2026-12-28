@@ -857,7 +857,8 @@ function makeController() {
       result.push(submenu("Channels: " + (separate ? "Mic left, playback right" : "Mixed"), [
         toggleOption("Mixed (Both sides in both ears)","layout","mixed"),
         toggleOption("Mic left, playback right (For editing or transcripts)","layout","separate"),
-        divider, level("Playback","speakerGain"), level("Microphone","micGain")
+        divider, level("Playback","speakerGain"), level("Microphone","micGain"),
+        ...(!separate && settings.speakerGain + settings.micGain > 1 ? [info("Above 100% together, loud sound may clip")] : [])
       ]));
     }
     result.push({title:"Choose output folder…",fn:chooseDirectory,disabled:busy},

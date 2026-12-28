@@ -123,8 +123,9 @@ final class RecordingJournal {
             syncDirectory(directory)
             return RecordingJournal(folder: folder, manifest: manifest, fd: fd, input: input)
         } catch {
+            // Nothing has been recorded yet, so do not leave an unreadable recovery behind.
+            try? FileManager.default.removeItem(at: folder)
             Darwin.close(fd)
-            // No capture has started for this journal; retain metadata if it could help diagnose a disk failure.
             throw error
         }
     }

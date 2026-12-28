@@ -2,6 +2,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const vm = require("node:vm");
 const path = require("node:path");
+const version = require("../TapeBar.spoon2/spoon.json").version;
 const source = fs.readFileSync(path.join(__dirname,"../TapeBar.spoon2/init.js"),"utf8");
 
 function setup(options = {}) {
@@ -110,8 +111,8 @@ test("Manual recording, fragmented JSON, live meter, pause, resume and stop",()=
   assert.equal(menus[0].icon.template,true);
   assert.equal(menus[0].icon.size.width,20);
   assert.equal(menus[0].icon.size.height,15);
-  assert.equal(menus[0].menu()[0].title,"TapeBar v0.7.2");
-  assert.equal(app.status().version,"0.7.2");
+  assert.equal(menus[0].menu()[0].title,"TapeBar v" + version);
+  assert.equal(app.status().version,version);
   assert.equal(app.record(),true);
   assert.equal(app.record(),false);
   assert.equal(tasks.length,1);
@@ -123,7 +124,7 @@ test("Manual recording, fragmented JSON, live meter, pause, resume and stop",()=
   tasks[0].output("stdout",'{"event":"meter","db":');
   tasks[0].output("stdout",'-22,"seconds":65,"signalSeen":true}\n');
   assert.equal(menus[0].icon.symbol,"record.circle.fill");
-  assert.equal(menus[0].menu()[0].title,"TapeBar v0.7.2");
+  assert.equal(menus[0].menu()[0].title,"TapeBar v" + version);
   assert.equal(menus[0].titleColor.hex,"#FF453A");
   assert.match(menus[0].title,/01:05/);
   assert.ok(menus[0].menu().some(row=>row.title.includes("-22 dBFS")));
@@ -259,6 +260,16 @@ test("Schedule and cancellation",()=>{
   assert.equal(app.status().phase,"Ready");
   assert.equal(timers[0].stopped,true);
   assert.equal(tasks.length,0);
+});
+
+test("Levels that can clip are pointed out, only when mixed",()=>{
+  const channels=saved=>find(setup({saved:{permissionGuideSeen:true,source:"system-mic",...saved}}).menus[0].menu(),"Channels:").menu;
+  const noted=saved=>channels(saved).some(item=>item.title.includes("may clip"));
+  assert.equal(noted({}),false);
+  assert.equal(noted({speakerGain:0.25,micGain:0.75}),false);
+  assert.equal(noted({speakerGain:0.75,micGain:0.5}),true);
+  assert.equal(noted({speakerGain:1,micGain:1}),true);
+  assert.equal(noted({speakerGain:1,micGain:1,layout:"separate"}),false);
 });
 
 test("Scheduled start with configured limit; no permission dialog at trigger",()=>{
