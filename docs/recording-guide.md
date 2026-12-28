@@ -1,0 +1,99 @@
+# Recording guide
+
+[Back to TapeBar](../README.md)
+
+## Choose a microphone
+
+- Open TapeBar → **Microphone**. Choose **System default** to use the macOS default input (the default for a new installation). Or choose a listed microphone.
+- A device is remembered by its Core Audio UID. Names are for display; two similarly named devices are separate choices. The selector applies to Microphone, System audio + microphone and Application + microphone. It is ignored for playback-only modes.
+- If you connect a new device, open the menu again after a few seconds or choose **Refresh microphone list**, then reopen the menu. The list is queried asynchronously without opening an audio stream.
+- Confirm the active **Input device** line and signal meter during a test recording. Selecting a device does not alter the macOS-wide default input or change the hardware input volume. If signal is too low, adjust the input level in System Settings → Sound → Input before recording. Some devices have fixed gain.
+- Device choice cannot be changed during recording or while a schedule is armed. If an explicitly chosen device is disconnected before the recording starts, TapeBar shows an error instead of recording the wrong microphone. During capture, the dedicated input checks the selected route and whether audio buffers continue arriving. On detected loss, the session stops and saves captured audio; the selection stays remembered.
+- With **System default**, TapeBar follows the macOS default input if it changes during a recording and tells you once the new microphone is working. Expect a second or two without your voice while the device switches. The recording stays in one file even if the new device uses a different sample rate. If no input delivers audio after several attempts, the recording stops and is saved.
+- System and application audio are followed too: when the output device changes, TapeBar reconnects within about a second. macOS pauses most media players when a headset disconnects; press play again to continue. TapeBar keeps recording meanwhile.
+- Devices with more than two inputs record inputs 1 and 2.
+- Bluetooth headset profile changes can renegotiate sample rate or interrupt the input/output stream. Stop, reconnect, refresh the list and choose the device again if necessary. Try System default if a specific device cannot be opened.
+- No extra microphone permission should be necessary for changing devices, but macOS may request permission again if the updated helper is recognized as a different signed application.
+
+Optional device-list diagnostic after building:
+
+```sh
+./TapeBar.spoon2/TapeBarHelper.app/Contents/MacOS/TapeBar --list-microphones
+```
+
+## Recording a browser call (including Messenger)
+
+1. Inform the other participants and obtain their consent before recording. Test with a consenting person first.
+2. Use headphones/headset to avoid the microphone physically picking up the playback audio again. Select your microphone in TapeBar’s **Microphone** menu, and make sure its hardware input level is adequate in System Settings → Sound → Input.
+3. Start playback in your browser once to ensure its Core Audio process exists. From TapeBar choose **Source → Application + microphone → your browser**. This captures browser audio, not a specific tab. Stop other audio in tabs of that browser. If the browser's call audio does not reach this tap, try **System audio + microphone** instead; that captures all system playback.
+4. Select **WAV** for the first short two-sided test. Open the menu during the recording and confirm both Playback and Mic meters respond when the other person and you speak. Stop and play back the saved file, verifying both voices and that the timing sounds natural.
+5. Choose **M4A** and **Format → M4A bitrate → 96 kbps** (or 64 kbps if the voice quality is sufficient). Use manual Start/Stop for calls, rather than sound activation, to keep conversational pauses.
+6. Under **Mix levels**, adjust Playback and Microphone independently if one side is too quiet. Defaults are 50% each, providing headroom. Gains above 50% may clip when both sources are loud.
+7. Confirm a longer test (several minutes) before a real call. Two separate audio devices can have different clocks and buffering; capture timestamps align blocks and a small reorder buffer handles normal callback jitter. Linear interpolation is used for sample-rate conversion; invalid host timestamps fall back to arrival time. Long-call synchronization, AudioUnit/browser microphone sharing, Bluetooth headset profile switches and device changes need real hardware testing. If the mixer reports an alignment failure, it stops rather than knowingly accumulating a corrupted timeline.
+
+Mixed capture saves both sources into one stereo file. It is not a multitrack editor, and does not monitor recorded audio back into the headset. It does not add echo cancellation. If the other side uses a browser helper process not belonging to the expected application bundle, app capture may miss it; use system + microphone as the fallback. If neither input, or one input alone, has ever produced measurable signal, TapeBar shows diagnostic status and may warn on save. Silence alone does not prove a permission problem.
+
+### Privacy permissions
+
+Enable **System Audio Recording Only** for Hammerspoon 2 in System Settings → Privacy & Security → Screen & System Audio Recording (or the equivalent on your OS). If needed, add TapeBar Helper from inside the installed Spoon. Completely restart Hammerspoon after changing access. Mixed recording additionally needs Microphone permission (macOS should prompt on the first microphone capture). The guide does not bypass or automatically verify permissions. A newly signed helper or different bundle identifier might require reauthorization if permission was granted to the helper rather than the host.
+
+## Format and file size
+
+At a constant bitrate, approximate encoded file size per hour is:
+
+| Bitrate | Size/hour |
+| --- | ---: |
+| 64 kbps (speech, voice notes) | 28.8 MB |
+| 96 kbps (calls, videos, everyday use; default) | 43.2 MB |
+| 128 kbps (music) | 57.6 MB |
+| 192 kbps (high-quality music) | 86.4 MB |
+
+For calls, 64–96 kbps is a good starting point; listen to a sample before choosing. Low-sample-rate microphones support only lower AAC bitrates (at most 48 kbps at 16 kHz), so recordings from them are stored at 48 kHz. Compressed recordings from devices above 48 kHz are converted to 48 kHz; WAV keeps the higher rate.
+
+All output formats use independently sealed WAV checkpoints while recording. They hold 24-bit PCM. The helper writes one checkpoint about every 10 seconds of captured audio, and also seals the current checkpoint when paused or stopped. A serial export worker combines them into the selected format, so a previous sound-triggered split can finish while recording the next split. If any export fails, it retains the checkpoints for recovery. A WAV file cannot exceed 4 GB, so WAV recordings continue in a new file shortly before that point (about 3 hours 45 minutes of 48 kHz stereo WAV). M4A is encoded directly from checkpoints and has no such limit, although a longer one cannot be recovered as a single WAV. If M4A encoding fails, TapeBar saves WAV instead. Do not forcibly quit while the hourglass icon is visible.
+
+### Recovery after an interruption
+
+When opening TapeBar, unlocked journals in the chosen output directory are scanned automatically. If interrupted recordings exist, use **Recover interrupted recording** and choose the recording and either **Recover recording** or **Recover as WAV**. Recovery does not start capture, and will not overwrite previous files. If you changed the recording directory, select the earlier directory to find old journals.
+
+Checkpoints are stored in hidden `.tapebar-recovery-<UUID>` directories, alongside a manifest and lock. Each `segment-00000001.wav`, etc., is a finalized segment. If no segment was sealed before the interruption, TapeBar offers to open the folder instead. A damaged/unsealed final segment is not promised recoverable; when sealed segments are successfully recovered, the unsealed file is retained separately under a hidden `.tapebar-unsealed-<UUID>.wav` name. Finder's Command+Shift+. toggles hidden-file visibility. **Move to Trash…** discards an interrupted recording you no longer need. If recovery fails, keep the whole journal and retry after freeing disk space, or open the folder to play the individual sealed WAVs. Do not modify a live journal.
+
+A 48 kHz stereo two-hour recording stages about 2.07 GB of 24-bit PCM. Export temporarily uses additional disk space. Leave approximately 5 GB free for WAV and 4 GB for M4A for this example. TapeBar estimates export space conservatively, warns with roughly 512 MiB above its reserve, and stops writing with roughly 128 MiB above that reserve. These estimates are not reservations; another process or filesystem error can still exhaust the volume. Synchronization reduces the risk of data loss but cannot guarantee survival of power loss or hardware failures.
+
+## Filename templates
+
+In **Preferences → Filename template…**, enter a text pattern. TapeBar substitutes variables when each new file begins. The extension is automatic, so leave it out of the template.
+
+Examples:
+
+| Template | Example output |
+| --- | --- |
+| `Messenger_{app}_{date}_{time}` | `Messenger_Brave Browser_2026-12-28_10-20-30.m4a` |
+| `%Y-%m-%d_%H-%M-%S_{source}` | `2026-12-28_10-20-30_app-mic.m4a` |
+| `Interview_{date}_{counter}` | `Interview_2026-12-28_003.m4a` |
+| `Call` | `Call.m4a`, then `Call-001.m4a` if already present |
+
+Named variables:
+- `{date}` → local YYYY-MM-DD; `{time}` → HH-MM-SS.
+- `{year}`, `{month}`, `{day}`, `{hour}`, `{minute}`, `{second}`.
+- `{source}` → system, app, mic, system-mic or app-mic.
+- `{app}` → selected app name; `System audio` or `Microphone` when no app is selected.
+- `{mode}` → manual, sound, or schedule.
+- `{counter}` → file number within this capture session (001, 002...).
+- `{id}` → eight random characters.
+- `{format}` → wav or m4a (extension is still appended).
+
+The date codes `%Y %y %m %d %H %M %S %a %A %b %B %%` (year, month, day, time, weekday/month names, literal %) are also supported. A colon is safely replaced with a hyphen; path separators are rejected. Unknown variables are rejected. Names are sanitized and bounded to a safe path-component length. When a filename already exists, a numerical suffix is chosen instead of overwriting it in normal usage. The preview uses the current date and sample counter/mode/ID; actual values are computed at file start.
+
+## Other operation
+
+**Sound detection:** set threshold in dBFS and quiet hold. When recording on sound, the tool either finishes each file and waits for the next sound, or pauses the current file during prolonged silence. Quiet gaps up to the configured hold are retained; up to 0.75 s pre-roll is kept. With a mixed source, the combined signal gates both sides. Use manual mode for calls if you need all pauses.
+
+**Global shortcuts:** opt in under Preferences. Control+Option+Command+R starts/stops manual recording, Control+Option+Command+P pauses/resumes. Disable to remove only TapeBar's shortcuts. A pending schedule is not cancelled by the start/stop shortcut.
+
+**Schedules:** set a one-time local date and time. Keep Hammerspoon running and the Mac awake; a start missed by more than a minute is skipped. A time limit measures wall-clock time from capture start, including waiting and paused time. Schedule does not persist across reloads.
+
+**Output folder:** default `~/Music/TapeBar`. Choose a different folder, open it in Finder or reveal the last saved file. Settings stay in Hammerspoon's config directory.
+
+**Warnings:** manual capture warns once after eight seconds without signal/buffers. Sound-armed silence is expected, so no intrusive warning is issued while waiting for sound. Saved silent files are flagged but retained. The cassette icon is idle, red filled circle is recording, ear is armed, pause circle is paused, clock is scheduled, hourglass is finishing, and warning triangle indicates a failed/possibly incomplete recording.
+

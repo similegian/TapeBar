@@ -1,0 +1,359 @@
+import AudioToolbox
+import AVFoundation
+import CoreAudio
+import Foundation
+import Darwin
+
+typealias BufferHandler = (AVAudioPCMBuffer) -> Void
+typealias TimedBufferHandler = (AVAudioPCMBuffer, TimeInterval) -> Void
+
+func packetStart(_ hostTime: UInt64?, buffer: AVAudioPCMBuffer) -> TimeInterval {
+    if let hostTime, hostTime > 0 { return AVAudioTime.seconds(forHostTime: hostTime) }
+    // Fallback only if the audio driver does not provide a host timestamp.
+    return AVAudioTime.seconds(forHostTime: mach_absolute_time())
+        - Double(buffer.frameLength) / buffer.format.sampleRate
+}
+
+protocol CaptureSource: AnyObject {
+    func start(handler: @escaping BufferHandler) throws
+    func stop()
+}
+protocol TimedCaptureSource: CaptureSource {
+    func startTimed(handler: @escaping TimedBufferHandler) throws
+}
+
+private func address(_ selector: AudioObjectPropertySelector) -> AudioObjectPropertyAddress {
+    AudioObjectPropertyAddress(mSelector: selector, mScope: kAudioObjectPropertyScopeGlobal,
+                               mElement: kAudioObjectPropertyElementMain)
+}
+
+private func check(_ status: OSStatus, _ operation: String) throws {
+    guard status == noErr else { throw RecorderError.coreAudio(operation, status) }
+}
+
+private func processObjects() throws -> [AudioObjectID] {
+    let system = AudioObjectID(kAudioObjectSystemObject)
+    var property = address(kAudioHardwarePropertyProcessObjectList)
+    var size: UInt32 = 0
+    try check(AudioObjectGetPropertyDataSize(system, &property, 0, nil, &size), "Reading audio process list")
+    guard size > 0 else { return [] }
+    var objects = [AudioObjectID](repeating: 0, count: Int(size) / MemoryLayout<AudioObjectID>.stride)
+    let status = objects.withUnsafeMutableBytes {
+        AudioObjectGetPropertyData(system, &property, 0, nil, &size, $0.baseAddress!)
+    }
+    try check(status, "Reading audio processes")
+    return Array(objects.prefix(Int(size) / MemoryLayout<AudioObjectID>.stride))
+}
+
+private func pid(of object: AudioObjectID) -> pid_t? {
+    var result: pid_t = 0
+    var size = UInt32(MemoryLayout<pid_t>.size)
+    var property = address(kAudioProcessPropertyPID)
+    return AudioObjectGetPropertyData(object, &property, 0, nil, &size, &result) == noErr ? result : nil
+}
+
+private func bundleID(of object: AudioObjectID) -> String? {
+    var result: Unmanaged<CFString>?
+    var size = UInt32(MemoryLayout<Unmanaged<CFString>?>.size)
+    var property = address(kAudioProcessPropertyBundleID)
+    guard AudioObjectGetPropertyData(object, &property, 0, nil, &size, &result) == noErr,
+          let result else { return nil }
+    return result.takeRetainedValue() as String
+}
+
+/// The app that macOS holds responsible for a process. Safari plays audio from a
+/// shared WebKit process whose bundle identifier does not mention Safari. The
+/// lookup is not public API, so it is optional: without it, only bundle
+/// identifiers are matched.
+private let responsiblePID: ((pid_t) -> pid_t)? = {
+    typealias Lookup = @convention(c) (pid_t) -> pid_t
+    guard let symbol = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "responsibility_get_pid_responsible_for_pid") else { return nil }
+    return unsafeBitCast(symbol, to: Lookup.self)
+}()
+
+private func audioObjects(of app: RunningApp, in objects: [AudioObjectID]) -> [AudioObjectID] {
+    // Another regular app can have a bundle identifier that starts with this
+    // one's (Chrome and Chrome Canary), so ownership is decided first.
+    let otherApps = Set(RunningApp.all().map(\.id)).subtracting([app.id])
+    return objects.filter { object in
+        if let process = pid(of: object) {
+            let owner = responsiblePID?(process)
+            if process == app.id || owner == app.id { return true }
+            if otherApps.contains(process) || owner.map(otherApps.contains) == true { return false }
+        }
+        guard let bundle = app.bundleID, let actual = bundleID(of: object) else { return false }
+        return actual == bundle || actual.hasPrefix(bundle + ".")
+    }
+}
+
+private func readTapFormat(_ tap: AudioObjectID) throws -> AVAudioFormat {
+    var property = address(kAudioTapPropertyFormat)
+    var asbd = AudioStreamBasicDescription()
+    var size = UInt32(MemoryLayout<AudioStreamBasicDescription>.size)
+    try check(AudioObjectGetPropertyData(tap, &property, 0, nil, &size, &asbd), "Reading tap format")
+    guard let format = AVAudioFormat(streamDescription: &asbd),
+          format.commonFormat == .pcmFormatFloat32, format.channelCount > 0,
+          format.sampleRate > 0, asbd.mBytesPerFrame > 0 else {
+        throw RecorderError.message("Unsupported system audio stream format.")
+    }
+    return format
+}
+
+/// Copies a callback-owned buffer before returning to the audio subsystem.
+private func copyPCM(_ source: UnsafePointer<AudioBufferList>, format: AVAudioFormat,
+                     frames: AVAudioFrameCount) -> AVAudioPCMBuffer? {
+    guard frames > 0, let result = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: frames) else { return nil }
+    result.frameLength = frames
+    let incoming = UnsafeMutableAudioBufferListPointer(UnsafeMutablePointer(mutating: source))
+    let outgoing = UnsafeMutableAudioBufferListPointer(result.mutableAudioBufferList)
+    guard incoming.count == outgoing.count else { return nil }
+    for index in incoming.indices {
+        guard incoming[index].mNumberChannels == outgoing[index].mNumberChannels,
+              incoming[index].mDataByteSize >= outgoing[index].mDataByteSize,
+              let src = incoming[index].mData, let dst = outgoing[index].mData else { return nil }
+        memcpy(dst, src, Int(outgoing[index].mDataByteSize))
+    }
+    return result
+}
+
+/// Captures system or application playback with a Core Audio tap.
+///
+/// As a precaution, the tap is rebuilt when the default output device changes, so
+/// that capture never depends on a device that has gone or changed format. This
+/// costs about 0.1 s of playback. Note that macOS itself pauses media players
+/// when a headset disconnects, which looks the same as lost playback.
+final class SystemCapture: TimedCaptureSource {
+    private static let settleSeconds = 0.5
+    private static let retrySeconds = 2.0
+    private static let stallSeconds = 5.0
+    private static let maxRetrySeconds = 30.0
+
+    private var tap: AudioObjectID = kAudioObjectUnknown
+    private var aggregate: AudioObjectID = kAudioObjectUnknown
+    private var proc: AudioDeviceIOProcID?
+    private var started = false
+    private let application: RunningApp?
+    private let event: ([String: Any]) -> Void
+    // Used only on callbackQueue once capture is running.
+    private var format: AVAudioFormat?
+    private var tapped: Set<AudioObjectID> = []
+    private var listeners: [(AudioObjectID, AudioObjectPropertySelector, DispatchQueue, AudioObjectPropertyListenerBlock)] = []
+    private let callbackQueue = DispatchQueue(label: "tapebar.hal-callback", qos: .userInitiated)
+    // Used only on the main queue.
+    private var handler: TimedBufferHandler?
+    private var outputListener: AudioObjectPropertyListenerBlock?
+    private var pendingReopen: DispatchWorkItem?
+    private var reportedLoss = false
+    private var monitor: Timer?
+    private var openedAt = 0.0
+    private var stallDelay = SystemCapture.stallSeconds
+    private let clockLock = NSLock()
+    private var lastAudio = 0.0
+
+    init(application: RunningApp?, event: @escaping ([String: Any]) -> Void) {
+        self.application = application
+        self.event = event
+    }
+
+    func start(handler: @escaping BufferHandler) throws {
+        try startTimed { buffer, _ in handler(buffer) }
+    }
+
+    func startTimed(handler: @escaping TimedBufferHandler) throws {
+        try open(handler)
+        self.handler = handler
+        var property = address(kAudioHardwarePropertyDefaultOutputDevice)
+        let listener: AudioObjectPropertyListenerBlock = { [weak self] _, _ in self?.reopen(after: Self.settleSeconds) }
+        if AudioObjectAddPropertyListenerBlock(AudioObjectID(kAudioObjectSystemObject), &property, .main, listener) == noErr {
+            outputListener = listener
+        }
+        monitor = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in self?.checkForStall() }
+    }
+
+    private static func now() -> Double { Double(DispatchTime.now().uptimeNanoseconds) / 1e9 }
+
+    private func noteAudio() {
+        let now = Self.now()
+        clockLock.lock(); lastAudio = now; clockLock.unlock()
+    }
+
+    /// A running tap delivers buffers even during silence, so none at all means
+    /// that it has stalled. Retry ever less often, and report it only once.
+    private func checkForStall() {
+        guard handler != nil, pendingReopen == nil else { return }
+        clockLock.lock(); let heard = lastAudio; clockLock.unlock()
+        if heard > openedAt {
+            if Self.now() - heard < 1 { recovered() }
+            if Self.now() - heard <= Self.stallSeconds { return }
+        } else if Self.now() - openedAt <= stallDelay { return }
+        if heard <= openedAt {
+            reportLoss()
+            stallDelay = min(Self.maxRetrySeconds, stallDelay * 2)
+        }
+        event(["event": "diagnostic", "message": "Playback capture stopped delivering audio; reconnecting."])
+        reopen(after: 0)
+    }
+
+    private func recovered() {
+        stallDelay = Self.stallSeconds
+        guard reportedLoss else { return }
+        reportedLoss = false
+        event(["event": "inputChanged", "message": "Playback is being recorded again."])
+    }
+
+    private func reportLoss() {
+        guard !reportedLoss else { return }
+        reportedLoss = true
+        event(["event": "inputChanged", "message": "Playback is not being recorded. TapeBar keeps trying; check the source and output device."])
+    }
+
+    /// Changes usually arrive in bursts; only the last one starts a reopen.
+    private func reopen(after delay: Double) {
+        guard handler != nil else { return }
+        pendingReopen?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, let handler = self.handler else { return }
+            self.pendingReopen = nil
+            self.close()
+            do {
+                try self.open(handler)
+                self.event(["event": "diagnostic", "message": "Playback capture reconnected."])
+            } catch {
+                self.event(["event": "diagnostic", "message": "Could not reconnect playback capture: " + error.localizedDescription])
+                self.reportLoss()
+                self.reopen(after: Self.retrySeconds)
+            }
+        }
+        pendingReopen = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
+    }
+
+    func stop() {
+        handler = nil
+        monitor?.invalidate()
+        monitor = nil
+        pendingReopen?.cancel()
+        pendingReopen = nil
+        if let outputListener {
+            var property = address(kAudioHardwarePropertyDefaultOutputDevice)
+            AudioObjectRemovePropertyListenerBlock(AudioObjectID(kAudioObjectSystemObject), &property, .main, outputListener)
+        }
+        outputListener = nil
+        close()
+    }
+
+    private func open(_ handler: @escaping TimedBufferHandler) throws {
+        do {
+            let objects = try processObjects()
+            let description: CATapDescription
+            if let app = application {
+                let selected = audioObjects(of: app, in: objects)
+                guard !selected.isEmpty else {
+                    throw RecorderError.message("No Core Audio process found for \(app.name). Start playing audio in that application and try again.")
+                }
+                description = CATapDescription(stereoMixdownOfProcesses: selected)
+                tapped = Set(selected)
+            } else {
+                let ownPID = ProcessInfo.processInfo.processIdentifier
+                description = CATapDescription(stereoGlobalTapButExcludeProcesses: objects.filter { pid(of: $0) == ownPID })
+            }
+            description.name = "TapeBar"
+            description.isPrivate = true
+            description.muteBehavior = .unmuted
+            try check(AudioHardwareCreateProcessTap(description, &tap), "Creating system audio tap")
+
+            format = try readTapFormat(tap)
+
+            // The private aggregate contains only the audio tap; it is not an output device.
+            let config: [String: Any] = [
+                kAudioAggregateDeviceNameKey: "TapeBar Capture",
+                kAudioAggregateDeviceUIDKey: UUID().uuidString,
+                kAudioAggregateDeviceIsPrivateKey: true,
+                kAudioAggregateDeviceTapListKey: [[
+                    kAudioSubTapUIDKey: description.uuid.uuidString,
+                    kAudioSubTapDriftCompensationKey: true
+                ]],
+                kAudioAggregateDeviceTapAutoStartKey: false
+            ]
+            try check(AudioHardwareCreateAggregateDevice(config as CFDictionary, &aggregate), "Creating private audio device")
+            try check(AudioDeviceCreateIOProcIDWithBlock(&proc, aggregate, callbackQueue) {
+                [weak self] _, input, inputTime, _, _ in
+                guard let format = self?.format else { return }
+                let buffers = UnsafeMutableAudioBufferListPointer(UnsafeMutablePointer(mutating: input))
+                guard let first = buffers.first else { return }
+                let frames = first.mDataByteSize / format.streamDescription.pointee.mBytesPerFrame
+                if let copy = copyPCM(input, format: format, frames: frames) {
+                    let time = inputTime.pointee
+                    let host = time.mFlags.contains(.hostTimeValid) ? time.mHostTime : nil
+                    self?.noteAudio()
+                    handler(copy, packetStart(host, buffer:copy))
+                }
+            }, "Installing audio callback")
+            guard let proc else { throw RecorderError.message("Core Audio did not create an audio callback.") }
+            try check(AudioDeviceStart(aggregate, proc), "Starting system audio capture")
+            started = true
+            openedAt = Self.now()
+            observeChanges(description)
+        } catch {
+            close()
+            throw error
+        }
+    }
+
+    /// Best effort: if a listener or an update fails, capture simply continues
+    /// with the processes and format it started with.
+    private func observeChanges(_ description: CATapDescription) {
+        let tap = self.tap
+        // The output device can change the tap's sample rate during capture.
+        listen(tap, kAudioTapPropertyFormat) { [weak self] in
+            if let updated = try? readTapFormat(tap) { self?.format = updated }
+        }
+        guard let app = application else { return }
+        // Browsers can start or replace their audio process during capture.
+        listen(AudioObjectID(kAudioObjectSystemObject), kAudioHardwarePropertyProcessObjectList) { [weak self] in
+            guard let self, let objects = try? processObjects() else { return }
+            let current = Set(audioObjects(of: app, in: objects))
+            guard !current.isSubset(of: self.tapped) else { return }
+            description.processes = Array(current)
+            var property = address(kAudioTapPropertyDescription)
+            var value = Unmanaged.passUnretained(description)
+            let status = AudioObjectSetPropertyData(tap, &property, 0, nil,
+                UInt32(MemoryLayout<Unmanaged<CATapDescription>>.size), &value)
+            if status == noErr { self.tapped = current }
+        }
+    }
+
+    private func listen(_ object: AudioObjectID, _ selector: AudioObjectPropertySelector, _ action: @escaping () -> Void) {
+        var property = address(selector)
+        let block: AudioObjectPropertyListenerBlock = { _, _ in action() }
+        if AudioObjectAddPropertyListenerBlock(object, &property, callbackQueue, block) == noErr {
+            listeners.append((object, selector, callbackQueue, block))
+        }
+    }
+
+    private func close() {
+        for (object, selector, queue, block) in listeners {
+            var property = address(selector)
+            AudioObjectRemovePropertyListenerBlock(object, &property, queue, block)
+        }
+        listeners = []
+        if let proc {
+            if started { AudioDeviceStop(aggregate, proc) }
+            AudioDeviceDestroyIOProcID(aggregate, proc)
+            self.proc = nil
+        }
+        started = false
+        if aggregate != kAudioObjectUnknown {
+            AudioHardwareDestroyAggregateDevice(aggregate)
+            aggregate = kAudioObjectUnknown
+        }
+        if tap != kAudioObjectUnknown {
+            AudioHardwareDestroyProcessTap(tap)
+            tap = kAudioObjectUnknown
+        }
+        // Let a callback that is already running finish before any reopen.
+        callbackQueue.sync { format = nil; tapped = [] }
+    }
+
+    deinit { stop() }
+}

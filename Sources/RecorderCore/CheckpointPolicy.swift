@@ -1,0 +1,32 @@
+import Foundation
+
+/// Storage policy is independent of the capture API so it can be tested without a microphone.
+public enum CheckpointPolicy {
+    /// Audio at risk in a crash, in seconds. Each checkpoint costs one file and
+    /// one disk flush.
+    public static let interval: Double = 10
+    public static let checkInterval: TimeInterval = 2
+    public static let MiB: Int64 = 1_048_576
+
+    public static func segmentName(_ index: Int) -> String {
+        String(format: "segment-%08d.wav", index)
+    }
+
+    public static func segmentIndex(_ name: String) -> Int? {
+        guard name.hasPrefix("segment-"), name.hasSuffix(".wav"),
+              let index = Int(name.dropFirst(8).dropLast(4)), index >= 1,
+              segmentName(index) == name else { return nil }
+        return index
+    }
+
+    public enum DiskStatus: Equatable { case ok, warning, stop }
+
+    /// Reserve enough space for a joined WAV. Conservative for M4A, which is
+    /// encoded directly from the checkpoints.
+    public static func diskStatus(free: Int64, staged: Int64) -> DiskStatus {
+        let exportReserve = max(0, staged) + max(0, staged) / 4
+        if free <= exportReserve + 128 * MiB { return .stop }
+        if free <= exportReserve + 512 * MiB { return .warning }
+        return .ok
+    }
+}

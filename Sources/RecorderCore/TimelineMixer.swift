@@ -1,0 +1,82 @@
+import Foundation
+
+/// Stereo blocks placed on a common, integer frame timeline. The audio front end
+/// converts device sample rates and host timestamps before feeding this mixer.
+/// Missing portions of either input are represented by zeroes rather than compressing time.
+public struct StereoBlock {
+    public let start: Int64
+    public let left: [Float]
+    public let right: [Float]
+    public var end: Int64 { start + Int64(left.count) }
+    public init(start: Int64, left: [Float], right: [Float]) {
+        self.start = start
+        let n = min(left.count,right.count)
+        self.left = Array(left.prefix(n)); self.right = Array(right.prefix(n))
+    }
+}
+
+public struct TimelineMixer {
+    public enum Input { case speaker, microphone }
+    private var speaker: [StereoBlock] = []
+    private var mic: [StereoBlock] = []
+    public private(set) var cursor: Int64?
+    public private(set) var latestEnd: Int64?
+    public private(set) var rendered = false
+    public let speakerGain: Float
+    public let micGain: Float
+    public init(speakerGain: Float = 0.5, micGain: Float = 0.5) {
+        self.speakerGain = speakerGain; self.micGain = micGain
+    }
+
+    public mutating func insert(_ block: StereoBlock, from input: Input) {
+        guard block.end > block.start else { return }
+        if let cursor, rendered && block.end <= cursor { return }
+        if cursor == nil { cursor = block.start }
+        else if !rendered, let old = cursor { cursor = min(old,block.start) }
+        latestEnd = max(latestEnd ?? block.end,block.end)
+        switch input {
+        case .speaker: speaker.append(block)
+        case .microphone: mic.append(block)
+        }
+    }
+
+    /// Continue at a later position after neither input delivered anything. The
+    /// interval in between is left out of the recording.
+    public mutating func skip(to frame: Int64) {
+        guard let cursor, frame > cursor, frame >= (latestEnd ?? cursor) else { return }
+        self.cursor = frame
+        latestEnd = frame
+        speaker.removeAll(); mic.removeAll()
+    }
+
+    /// Read a fixed chronological block. Later overlapping data from the same
+    /// input replaces earlier data, not summed twice.
+    public mutating func take(_ count: Int) -> StereoBlock? {
+        guard let start = cursor, count > 0 else { return nil }
+        let end = start + Int64(count)
+        var sl = [Float](repeating:0,count:count), sr = sl, ml = sl, mr = sl
+        Self.paint(speaker, start: start, end: end, left: &sl, right: &sr)
+        Self.paint(mic, start: start, end: end, left: &ml, right: &mr)
+        for i in 0..<count {
+            sl[i] = max(-1,min(1, sl[i]*speakerGain + ml[i]*micGain))
+            sr[i] = max(-1,min(1, sr[i]*speakerGain + mr[i]*micGain))
+        }
+        cursor = end; rendered = true
+        speaker.removeAll { $0.end <= end }
+        mic.removeAll { $0.end <= end }
+        return StereoBlock(start:start,left:sl,right:sr)
+    }
+
+    private static func paint(_ blocks: [StereoBlock], start: Int64, end: Int64,
+                              left: inout [Float], right: inout [Float]) {
+        for b in blocks {
+            let lo = max(start,b.start), hi = min(end,b.end)
+            guard hi > lo else { continue }
+            for frame in lo..<hi {
+                let dst = Int(frame-start), src = Int(frame-b.start)
+                left[dst] = b.left[src].isFinite ? b.left[src] : 0
+                right[dst] = b.right[src].isFinite ? b.right[src] : 0
+            }
+        }
+    }
+}

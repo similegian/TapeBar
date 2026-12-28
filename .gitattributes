@@ -1,0 +1,3 @@
+# Never convert line endings inside the signed helper.
+TapeBar.spoon2/TapeBarHelper.app/** -text
+TapeBar.spoon2/TapeBarHelper.app/Contents/MacOS/TapeBar binary
