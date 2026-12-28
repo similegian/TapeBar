@@ -85,7 +85,7 @@ function loadSettings() {
 function makeController() {
   let settings = loadSettings(), menuBar = null, task = null, schedule = null, scheduleTimer = null;
   let phase = "Ready", currentMode = null, lastFile = null, lastError = null, db = null, seconds = 0, packetTime = 0;
-  let temporaryAppPID = null, stopping = false;
+  let temporaryAppPID = null, otherCopies = new Set(), stopping = false;
   let checkpointSeconds = null, diskWarning = null;
   let recoveries = [], recoveryLoading = false, recovering = false, recoveryScanAt = null;
   let recoveryScanError = null, recoveryGeneration = 0, recoveryReport = false;
@@ -450,12 +450,22 @@ function makeController() {
   function selectedApps() {
     return applications().filter(a => settings.appBundle ? a.bundleID === settings.appBundle : a.pid === temporaryAppPID);
   }
-  // The copy the user picked while it runs, otherwise only an unambiguous match.
+  // The copy the user picked while it runs. After it quits, follow a restart, but
+  // never switch to another copy that was already running alongside it.
   function resolvePID() {
     if (!usesApp()) return null;
     const matches = selectedApps();
-    const app = matches.find(a => a.pid === temporaryAppPID) || (matches.length === 1 ? matches[0] : null);
-    return app ? app.pid : null;
+    if (matches.some(a => a.pid === temporaryAppPID)) {
+      otherCopies = new Set(matches.map(a => a.pid).filter(pid => pid !== temporaryAppPID));
+      return temporaryAppPID;
+    }
+    return matches.length === 1 && !otherCopies.has(matches[0].pid) ? matches[0].pid : null;
+  }
+  function applicationProblem() {
+    const matches = selectedApps(), name = settings.appName || "this application";
+    if (matches.length > 1) return "Several copies of " + name + " are running. Select the one to record under Source.";
+    if (matches.length) return "The selected copy of " + name + " has quit. Select the one to record under Source.";
+    return "Open and select the application to record.";
   }
 
   function startRecording(mode = "manual") {
@@ -467,8 +477,10 @@ function makeController() {
     if (active() || !menuBar) return false;
     const pid = resolvePID();
     if (usesApp() && pid == null) {
-      alert(selectedApps().length > 1 ? "Several copies of " + (settings.appName || "this application") + " are running. Select the one to record under Source."
-        : "Open and select the application to record.");
+      const problem = applicationProblem();
+      // Nobody may be watching when a schedule starts, so keep it in the menu.
+      if (mode === "schedule") { lastError = "Scheduled recording did not start. " + problem; alert(lastError); render(); }
+      else alert(problem);
       return false;
     }
 
@@ -584,6 +596,12 @@ function makeController() {
     if (active()) return;
     const target = date.getTime();
     if (!Number.isFinite(target) || target <= Date.now()) { alert("Choose a time in the future."); return; }
+    if (usesApp()) {
+      // Settle now which copy is meant. The application may also be opened later.
+      const pid = resolvePID();
+      if (pid !== null) temporaryAppPID = pid;
+      else if (selectedApps().length) { alert(applicationProblem()); return; }
+    }
     schedule = date; phase = "Scheduled"; render();
     scheduleTimer = hs.timer.doEvery(1, () => {
       if (Date.now() < target) return;
@@ -764,6 +782,7 @@ function makeController() {
         temporaryAppPID = a.pid;
         settings.appBundle = a.bundleID || null; settings.appName = a.name;
         set("source",kind);
+        resolvePID(); // remember which other copies were not picked
       }
     }));
     const appsOnly=appMenu("app"), appsWithMic=appMenu("app-mic");

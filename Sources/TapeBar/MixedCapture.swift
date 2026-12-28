@@ -169,6 +169,16 @@ final class MixedCapture: CaptureSource {
         }
     }
 
+    func flushIfStalled(done: @escaping () -> Void) {
+        queue.async {
+            if let last = self.lastIngest {
+                let now = DispatchTime.now().uptimeNanoseconds
+                if Double(now - min(now, last)) / 1e9 > 2 { self.drain(flush: true) }
+            }
+            done()
+        }
+    }
+
     private func fail(_ message: String) {
         guard !failed else { return }
         failed = true

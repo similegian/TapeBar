@@ -180,6 +180,42 @@ test("The picked copy of an application is recorded; an ambiguous one is not gue
   assert.equal(arg(tasks[1],"--pid"),"44");
 });
 
+test("Another copy is never recorded after the picked one quits, now or on a schedule",()=>{
+  const copy=pid=>({name:"Browser",kind:"standard",pid,bundleID:"test.browser"});
+  for (const kind of ["Application","Application + microphone"]) for (const scheduled of [false,true]) {
+    const options={apps:[copy(42),copy(43)]};
+    const x=setup(options);
+    find(x.menus[0].menu(),"Source:").menu.find(i=>i.title===kind).menu[1].fn();
+    const start=()=>{
+      if (!scheduled) return x.app.record();
+      find(x.menus[0].menu(),"Schedule recording").fn();
+      x.prompt()(0,"2026-12-28 12:01");
+      assert.equal(x.app.status().phase,"Scheduled");
+    };
+    if (scheduled) start();
+    options.apps=[copy(42)];
+    if (scheduled) x.advance(60_000); else start();
+    assert.equal(x.tasks.length,0);
+    assert.match(x.alerts.at(-1),/selected copy of Browser has quit/);
+    if (scheduled) assert.match(x.app.status().lastError,/did not start/);
+  }
+});
+
+test("A schedule follows a restarted application, but is refused while the copy is ambiguous",()=>{
+  const copy=pid=>({name:"Browser",kind:"standard",pid,bundleID:"test.browser"});
+  const saved={permissionGuideSeen:true,source:"app",appBundle:"test.browser",appName:"Browser"};
+  const schedule=x=>{ find(x.menus[0].menu(),"Schedule recording").fn(); x.prompt()(0,"2026-12-28 12:01"); };
+  const options={saved,apps:[copy(42)]}, x=setup(options);
+  schedule(x);
+  options.apps=[copy(50)];
+  x.advance(60_000);
+  assert.equal(arg(x.tasks[0],"--pid"),"50");
+  const y=setup({saved,apps:[copy(42),copy(43)]});
+  schedule(y);
+  assert.equal(y.app.status().phase,"Ready");
+  assert.match(y.alerts.at(-1),/Several copies/);
+});
+
 test("A helper crash while finishing is an error that points to recovery",()=>{
   for (const savedFirst of [false,true]) {
     const {app,tasks,alerts}=setup();

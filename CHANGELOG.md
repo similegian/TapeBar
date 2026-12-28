@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- If the copy of an application you selected quits, TapeBar no longer records another copy that was already running, whether you start by hand or on a schedule. A scheduled recording that cannot start says why in the menu.
+- Pausing while an audio device has stopped delivering now saves the latest audio to a checkpoint within a few seconds, instead of leaving it at risk in a crash.
+- Resuming a mixed recording can no longer include the last instant of the pause. Recording resumes 0.02 seconds after you click.
 - M4A recordings need about half as much free disk space: 3 GB instead of 6 GB for two hours. TapeBar now keeps room for the M4A rather than a full WAV. If encoding fails and a WAV does not fit, the checkpoints are kept for recovery.
 
 ## 0.5.2

@@ -29,7 +29,8 @@ public struct PauseTimeline {
         var offset = 0
         var recorded = true
         for change in changes {
-            let position = ((change.time - start) * sampleRate).rounded(.up)
+            // Round so that a frame partly inside the pause is never recorded.
+            let position = ((change.time - start) * sampleRate).rounded(change.paused ? .down : .up)
             let boundary = Int(max(0, min(Double(frames), position)))
             if boundary > offset {
                 result.append(Run(offset: offset, count: boundary - offset, recorded: recorded))
