@@ -8,7 +8,7 @@ A free, open-source menu-bar audio recorder for macOS, powered by [Hammerspoon 2
 
 No subscriptions. No accounts. No cloud processing. Your recordings stay on your Mac.
 
-**Version 0.7.2** · MIT licence · Hammerspoon 2 · macOS 27 or later
+**Version 0.7.3** · MIT licence · Hammerspoon 2 · macOS 27 or later
 
 <img src="assets/menu.png" alt="TapeBar menu with recording controls, audio source, microphone, format and recovery options" width="401">
 
@@ -38,7 +38,7 @@ No subscriptions. No accounts. No cloud processing. Your recordings stay on your
    hs.spoons.use("TapeBar", { source: "similegian/TapeBar", start: true })
    ```
 
-3. Save the file and choose **Reload Config** from the Hammerspoon menu. The first time, TapeBar downloads in the background. A cassette icon then appears in the menu bar. Its menu starts with **TapeBar v0.7.2**.
+3. Save the file and choose **Reload Config** from the Hammerspoon menu. The first time, TapeBar downloads in the background. A cassette icon then appears in the menu bar. Its menu starts with **TapeBar** and the version number.
 
 **To update**, stop any recording, run `hs.spoons.update("TapeBar")` in the Hammerspoon 2 console and reload the config. macOS may ask for audio permissions again after an update.
 
@@ -156,7 +156,7 @@ This is general information, not legal advice.
 
 ## Release status
 
-TapeBar v0.7.2 is an early release. Version 0.5.4 was tested on a real call in its main use case: a 100-minute Messenger call in Brave, recorded to M4A with Application + microphone and a Bluetooth headset for both listening and speaking, with no problems and both sides in sync. Earlier versions were tested on a real Mac for system, application and default-microphone capture, sound trigger, mixed capture, per-app isolation, permissions and graceful reload.
+TapeBar is an early release. Version 0.5.4 was tested on a real call in its main use case: a 100-minute Messenger call in Brave, recorded to M4A with Application + microphone and a Bluetooth headset for both listening and speaking, with no problems and both sides in sync. Earlier versions were tested on a real Mac for system, application and default-microphone capture, sound trigger, mixed capture, per-app isolation, permissions and graceful reload.
 
 Automated tests cover the menu controller, timing and mixing, file naming, crash recovery and export in every format. They use synthetic audio. Version 0.5.1 was also tested on a real Mac: switching to and from a Bluetooth headset while recording, Safari in application mode, sound detection, quitting Hammerspoon and a helper crash during a recording, and a ten-minute mixed recording with no measurable drift.
 

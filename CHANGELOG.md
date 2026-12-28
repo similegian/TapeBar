@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.7.3
+
+- **Channels** says when the playback and microphone levels add up to more than 100%, because loud sound may then clip.
+- A recording that cannot save its details at the start, for example on a full disk, no longer leaves an empty folder that appears as an unreadable recovery. The error is still shown.
+
 ## 0.7.2
 
 - You can start recording an application before it plays anything, for example before a call connects. TapeBar records your microphone meanwhile, and the application joins when it starts to play. Before, the recording did not start.

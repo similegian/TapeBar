@@ -1,6 +1,6 @@
 "use strict";
 
-const VERSION = "0.7.2";
+const VERSION = JSON.parse(hs.fs.read(__dirname + "/spoon.json")).version;
 
 const helper = __dirname + "/TapeBarHelper.app/Contents/MacOS/TapeBar";
 const settingsPath = hs.appinfo.configDir + "/tapebar-settings.json";

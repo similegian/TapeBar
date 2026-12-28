@@ -4,7 +4,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 repo=similegian/TapeBar
 if ! command -v gh >/dev/null; then echo "Install the GitHub CLI and run: gh auth login" >&2; exit 1; fi
-if [[ -n "$(git status --porcelain -- Sources Resources Package.swift scripts/build.sh)" ]]; then
+if [[ -n "$(git status --porcelain -- Sources Resources Package.swift scripts/build.sh TapeBar.spoon2/spoon.json)" ]]; then
   echo "Commit and push your source changes first, so that GitHub builds them." >&2
   exit 1
 fi
@@ -28,10 +28,10 @@ new="$dir/TapeBarHelper.app"
 gh attestation verify "$new/Contents/MacOS/TapeBar" --repo "$repo" \
   --signer-workflow "$repo/.github/workflows/ci.yml" --deny-self-hosted-runners
 codesign --verify --strict "$new"
-expected="TapeBar helper $(/usr/libexec/PlistBuddy -c "Print CFBundleShortVersionString" Resources/Info.plist)"
+expected="TapeBar helper $(plutil -extract version raw -expect string TapeBar.spoon2/spoon.json)"
 actual=$("$new/Contents/MacOS/TapeBar" --version)
 if [[ "$actual" != "$expected" ]]; then
-  echo "Helper version does not match the source: $actual (expected $expected)" >&2
+  echo "Helper version does not match spoon.json: $actual (expected $expected)" >&2
   exit 1
 fi
 
