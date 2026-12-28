@@ -1,6 +1,6 @@
 "use strict";
 
-const VERSION = "0.7.0";
+const VERSION = "0.7.1";
 
 const helper = __dirname + "/TapeBarHelper.app/Contents/MacOS/TapeBar";
 const settingsPath = hs.appinfo.configDir + "/tapebar-settings.json";
@@ -246,8 +246,9 @@ function makeController() {
         recoveries = recoveries.filter(r => r.id !== recording.id);
         if (menuBar) alert("Recovered " + basename(lastFile) + (lastWarning ? ". " + lastWarning : ""));
         finished();
-        // The checkpoints do not say how the recording was made.
-        notifySaved({path:response.path, source:null, app:null, layout:null, hasSignal:null, recovered:true});
+        // The checkpoints only say how the channels are used.
+        const layout = ["mixed","separate"].includes(response.layout) ? response.layout : null;
+        notifySaved({path:response.path, source:null, app:null, layout, hasSignal:null, recovered:true});
       }).catch(failed);
     } catch (error) { failed(error); }
   }

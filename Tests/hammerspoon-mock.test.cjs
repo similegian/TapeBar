@@ -110,8 +110,8 @@ test("Manual recording, fragmented JSON, live meter, pause, resume and stop",()=
   assert.equal(menus[0].icon.template,true);
   assert.equal(menus[0].icon.size.width,20);
   assert.equal(menus[0].icon.size.height,15);
-  assert.equal(menus[0].menu()[0].title,"TapeBar v0.7.0");
-  assert.equal(app.status().version,"0.7.0");
+  assert.equal(menus[0].menu()[0].title,"TapeBar v0.7.1");
+  assert.equal(app.status().version,"0.7.1");
   assert.equal(app.record(),true);
   assert.equal(app.record(),false);
   assert.equal(tasks.length,1);
@@ -123,7 +123,7 @@ test("Manual recording, fragmented JSON, live meter, pause, resume and stop",()=
   tasks[0].output("stdout",'{"event":"meter","db":');
   tasks[0].output("stdout",'-22,"seconds":65,"signalSeen":true}\n');
   assert.equal(menus[0].icon.symbol,"record.circle.fill");
-  assert.equal(menus[0].menu()[0].title,"TapeBar v0.7.0");
+  assert.equal(menus[0].menu()[0].title,"TapeBar v0.7.1");
   assert.equal(menus[0].titleColor.hex,"#FF453A");
   assert.match(menus[0].title,/01:05/);
   assert.ok(menus[0].menu().some(row=>row.title.includes("-22 dBFS")));
@@ -765,7 +765,13 @@ async function asyncTest(name, fn) { await fn(); count++; console.log("PASS " + 
     assert.equal(got.length,0);
     result={path:"/tmp/Call.m4a"};
     recover(); await settle();
-    assert.deepEqual(got,[{path:"/tmp/Call.m4a",source:null,app:null,layout:null,hasSignal:null,recovered:true}]);
+    const details={path:"/tmp/Call.m4a",source:null,app:null,hasSignal:null,recovered:true};
+    assert.deepEqual(got,[{...details,layout:null}]); // made before 0.7.1, or from one input
+    for (const layout of ["separate","mixed","other"]) {
+      result={path:"/tmp/Call.m4a",layout};
+      recover(); await settle();
+      assert.deepEqual(got.at(-1),{...details,layout:layout==="other"?null:layout});
+    }
   });
 
   await asyncTest("A failing onSaved is logged and does not affect the recording", async () => {

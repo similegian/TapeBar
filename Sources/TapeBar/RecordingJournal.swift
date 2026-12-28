@@ -15,6 +15,9 @@ struct JournalManifest: Codable {
     let sampleRate: Double
     let channels: Int
     let bits: Int
+    /// How two mixed inputs share the channels. Missing for a single input and in
+    /// recordings made before 0.7.1, so it is never a reason to refuse recovery.
+    var layout: String?
 
     var valid: Bool {
         schema == 1 && !base.isEmpty && base != "." && base != ".." &&
@@ -97,11 +100,11 @@ final class RecordingJournal {
     }
 
     static func create(directory: URL, base: String, format: RecordingFormat,
-                       bitrate: Int, input: AVAudioFormat) throws -> RecordingJournal {
+                       bitrate: Int, input: AVAudioFormat, layout: ChannelLayout? = nil) throws -> RecordingJournal {
         let folder = directory.appendingPathComponent(prefix + UUID().uuidString, isDirectory: true)
         let manifest = JournalManifest(schema: 1, base: base, format: format.rawValue, bitrate: bitrate, created: Date(),
                                        sampleRate: input.sampleRate, channels: Int(input.channelCount),
-                                       bits: 24)
+                                       bits: 24, layout: layout?.rawValue)
         guard manifest.valid else { throw RecorderError.message("Unsupported recording format or filename.") }
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false,
                                                 attributes: [.posixPermissions: 0o700])
@@ -309,6 +312,7 @@ final class RecordingJournal {
     struct Exported {
         let path: String
         let warning: String?
+        let layout: ChannelLayout?
     }
 
     private func joined(_ segments: [URL], to url: URL, format: RecordingFormat) throws -> Int64 {
@@ -437,7 +441,7 @@ final class RecordingJournal {
         } catch {
             warning = [warning, "Recording saved, but the recovery folder could not be removed."].compactMap { $0 }.joined(separator: " ")
         }
-        return Exported(path: destination.path, warning: warning)
+        return Exported(path: destination.path, warning: warning, layout: manifest.layout.flatMap(ChannelLayout.init))
     }
 
     /// Called only for a live journal that never wrote audio.

@@ -135,7 +135,7 @@ hs.spoons.use("TapeBar", {
 | `app` | Name of the selected application, or `null` for other sources |
 | `layout` | `mixed` or `separate` ([separate sides](#separate-sides)), or `null` if only one input was recorded |
 | `hasSignal` | `false` if the file is silent |
-| `recovered` | `true` if you recovered it after an interruption. `source`, `app`, `layout` and `hasSignal` are then `null`, because they are not known. |
+| `recovered` | `true` if you recovered it after an interruption. `source`, `app` and `hasSignal` are then `null`, because they are not known. `layout` is kept, except for recordings made before version 0.7.1. |
 
 With sound detection, each split file gets its own call, and the next one may already be recording. If your function fails, the error is in the Hammerspoon console and the recording is not affected. It does not run for a recording that is finished because you quit Hammerspoon or reload its config; the file is still saved.
 
@@ -166,6 +166,7 @@ async function transcribe(recording) {
   const bin = "/opt/homebrew/bin/";
   const models = "/Users/you/models/";
   const base = recording.path.replace(/\.[^.]+$/, "");
+  if (hs.fs.exists(base + ".txt")) throw new Error("There is already a transcript: " + base + ".txt");
   // Transcribe each side on its own, so that a loud one cannot hide a quiet one.
   const sides = recording.layout === "separate"
     ? [["Me: ", "pan=mono|c0=c0"], ["Them: ", "pan=mono|c0=c1"]]
@@ -184,7 +185,7 @@ async function transcribe(recording) {
     }
   }
   lines.sort((a, b) => a.at - b.at);
-  hs.fs.write(base + ".txt", lines.map(line => line.text).join("\n") + "\n");
+  if (!hs.fs.write(base + ".txt", lines.map(line => line.text).join("\n") + "\n")) throw new Error("Could not save " + base + ".txt");
   console.log("Transcribed " + base + ".txt");
 }
 

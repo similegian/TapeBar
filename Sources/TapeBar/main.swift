@@ -201,6 +201,7 @@ if ["--list-recoveries", "--recover", "--discard"].contains(arguments.first) {
             let result = try RecordingJournal.recover(directory: directory, id: arguments[2], asWAV: arguments.count == 4)
             var message: [String: Any] = ["path": result.path]
             if let warning = result.warning { message["warning"] = warning }
+            if let layout = result.layout { message["layout"] = layout.rawValue }
             emit(message)
         }
     } catch { emit(["error": error.localizedDescription]) }
@@ -221,7 +222,7 @@ if CommandLine.arguments == [CommandLine.arguments[0], "--list-microphones"] {
     }
 }
 if arguments == ["--version"] {
-    print("TapeBar helper 0.7.0")
+    print("TapeBar helper 0.7.1")
     exit(0)
 }
 do {

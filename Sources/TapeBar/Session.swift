@@ -226,7 +226,8 @@ final class RecordingSession {
             throw RecorderError.message("Filename template produced an empty or invalid filename.")
         }
         journal = try RecordingJournal.create(directory: configuration.directory, base: base,
-                                              format: configuration.format, bitrate: configuration.bitrate, input: format)
+                                              format: configuration.format, bitrate: configuration.bitrate, input: format,
+                                              layout: configuration.source.isMixed ? configuration.layout : nil)
         diagnostics.beginFile()
         event(["event": "fileOpened"])
     }

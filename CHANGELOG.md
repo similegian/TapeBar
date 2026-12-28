@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.7.1
+
+- Recovered recordings remember whether the two sides are on separate channels, so `onSaved` can still label who is speaking after an interruption.
+- The transcription example no longer replaces an existing transcript, and reports a transcript that could not be saved.
+
 ## 0.7.0
 
 - New `onSaved` setting: a function in your Hammerspoon config that TapeBar calls with each saved or recovered recording. The recording guide has an example that transcribes calls locally.

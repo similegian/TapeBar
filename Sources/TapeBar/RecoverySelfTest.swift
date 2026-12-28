@@ -158,7 +158,7 @@ enum RecoverySelfTest {
         if recovered {
             // Only the journal is involved in a crash, so leave one behind.
             var journal: RecordingJournal? = try RecordingJournal.create(directory: directory, base: "SeparateRecovered",
-                                                                         format: kind, bitrate: bitrate, input: format)
+                                                                         format: kind, bitrate: bitrate, input: format, layout: .separate)
             let id = String(journal!.folder.lastPathComponent.dropFirst(RecordingJournal.prefix.count))
             var failure: Error?
             try mixed.startTimed { buffer, _ in
@@ -169,12 +169,25 @@ enum RecoverySelfTest {
             if let failure { throw failure }
             try journal?.seal(event: { _ in })
             journal = nil
-            saved = try RecordingJournal.recover(directory: directory, id: id, asWAV: false).path
+            let result = try RecordingJournal.recover(directory: directory, id: id, asWAV: false)
+            try require(result.layout == .separate, "recovery forgot that the sides are separate")
+            saved = result.path
         } else {
             let session = try RecordingSession(config, testSource: mixed, event: record)
             try session.start()
             send()
+            // The layout must be on disk while recording, for recovery after a crash.
+            var stored: String?
+            for _ in 0..<100 where stored == nil {
+                usleep(20_000)
+                let folders = try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
+                stored = folders.filter { $0.lastPathComponent.hasPrefix(RecordingJournal.prefix) }.lazy
+                    .compactMap { try? Data(contentsOf: $0.appendingPathComponent("manifest.json")) }
+                    .compactMap { try? JSONDecoder().decode(JournalManifest.self, from: $0) }
+                    .first { $0.base == "Separate" }?.layout
+            }
             session.stop()
+            try require(stored == "separate", "a live recording does not store its channel layout")
         }
         let label = kind.rawValue + (kind == .m4a ? " \(bitrate) kbps" : "") + (recovered ? ", recovered" : "")
         try require(problems.isEmpty && saved?.hasSuffix("." + kind.ext) == true, "separate sides failed (\(label)): \(problems)")
@@ -336,6 +349,8 @@ enum RecoverySelfTest {
         let marker = Data("existing file".utf8)
         try marker.write(to: occupied, options: .withoutOverwriting)
         let result = try RecordingJournal.recover(directory: directory, id: id, asWAV: false)
+        // Like every recording made before 0.7.1, this one does not say.
+        try require(result.layout == nil, "recovery invented a channel layout")
         let original = try Data(contentsOf: occupied)
         try require(original == marker, "existing recording was overwritten")
         let file = try AVAudioFile(forReading: URL(fileURLWithPath: result.path), commonFormat: .pcmFormatFloat32, interleaved: false)
