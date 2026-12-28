@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- M4A recordings need about half as much free disk space: 3 GB instead of 6 GB for two hours. TapeBar now keeps room for the M4A rather than a full WAV. If encoding fails and a WAV does not fit, the checkpoints are kept for recovery.
+
 ## 0.5.2
 
 - Fixed pausing a mixed recording: the last half second before a pause was lost, and about half a second captured before resuming was recorded. Pauses now follow the time audio was captured, for every source.
