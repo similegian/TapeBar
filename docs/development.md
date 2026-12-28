@@ -53,7 +53,7 @@ swift test                             # timing, mixing, naming and recovery log
 ./scripts/test-recovery.sh             # crash recovery and export, needs a build
 ```
 
-`swift test` uses Swift Testing and works with the Command Line Tools alone (Swift 6 or later). Node is only needed for the controller tests. GitHub Actions runs all of these on every push to `main` and on pull requests.
+`swift test` uses Swift Testing and works with the Command Line Tools alone (Swift 6 or later). Node is only needed for the controller tests. GitHub Actions runs all of these on pull requests. It does not run them again after a merge; to test `main` itself, start the CI workflow by hand from the Actions tab.
 
 The recovery test needs no permissions and records no real audio. In a temporary folder it writes 67 seconds of synthetic PCM, simulates a hard process exit after six checkpoints, and recovers the first 60 seconds. It checks the exact duration, the checkpoint seam, filename collisions, that a live recording cannot be recovered or discarded, and that the unsealed tail is kept. It also exports WAV and M4A, covers headset sample rates and a device switch during recording, and checks that the helper survives a closed Hammerspoon pipe.
 

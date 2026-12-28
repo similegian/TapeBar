@@ -1,8 +1,8 @@
 name: CI
+# Pull requests are built merged with main, so main is not built again after a merge.
 on:
-  push:
-    branches: [main]
   pull_request:
+  workflow_dispatch:
 permissions:
   contents: read
 jobs:
@@ -30,7 +30,7 @@ jobs:
         run: tar -czf "$RUNNER_TEMP/TapeBarHelper.tar.gz" -C TapeBar.spoon2 TapeBarHelper.app
       # Pull requests from forks have no permission to sign.
       - name: Sign build provenance
-        if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository
+        if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
         uses: actions/attest@v4
         with:
           subject-path: TapeBar.spoon2/TapeBarHelper.app/Contents/MacOS/TapeBar
