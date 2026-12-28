@@ -222,7 +222,10 @@ if CommandLine.arguments == [CommandLine.arguments[0], "--list-microphones"] {
     }
 }
 if arguments == ["--version"] {
-    print("TapeBar helper 0.7.2")
+    // Read the copy embedded in the executable, not the bundle's file, so that
+    // the scripts can tell when the two differ.
+    let info = Bundle.main.executableURL.flatMap { CFBundleCopyInfoDictionaryForURL($0 as CFURL) } as? [String: Any]
+    print("TapeBar helper \(info?["CFBundleShortVersionString"] as? String ?? "unknown")")
     exit(0)
 }
 do {

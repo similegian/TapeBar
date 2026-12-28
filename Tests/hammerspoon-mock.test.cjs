@@ -16,6 +16,7 @@ function setup(options = {}) {
   const hs = {
     appinfo: {configDir:"/test/config"},
     fs: {exists:p=>p.endsWith("/soundlatch-settings.json") ? options.legacy != null : saved != null, read:p=>{
+      if (p === "/test/TapeBar.spoon2/spoon.json") return JSON.stringify({version});
       reads.push(p);
       const value=p.endsWith("/soundlatch-settings.json") ? options.legacy : saved;
       if (value == null) throw new Error("No such file or directory: " + p);
@@ -455,9 +456,9 @@ test("Every version number matches spoon.json",()=>{
   const read=p=>fs.readFileSync(path.join(__dirname,"..",p),"utf8");
   const version=JSON.parse(read("TapeBar.spoon2/spoon.json")).version;
   assert.equal(setup().app.status().version,version);
-  for (const plist of ["Resources/Info.plist","TapeBar.spoon2/TapeBarHelper.app/Contents/Info.plist"])
-    assert.ok(read(plist).includes("<key>CFBundleShortVersionString</key><string>"+version+"</string>"),plist);
-  assert.ok(read("Sources/TapeBar/main.swift").includes('"TapeBar helper '+version+'"'));
+  // CI checks the committed helper separately, once GitHub has built the new one.
+  for (const file of ["TapeBar.spoon2/init.js","Resources/Info.plist","Sources/TapeBar/main.swift"])
+    assert.ok(!read(file).includes(version),file+" has its own copy of the version");
   assert.ok(read("README.md").includes("**Version "+version+"**"));
   assert.ok(read("CHANGELOG.md").includes("## "+version+"\n"));
 });
