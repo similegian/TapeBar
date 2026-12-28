@@ -142,7 +142,7 @@ This is general information, not legal advice.
 
 ## Release status
 
-TapeBar v0.5.4 is an early release. Earlier versions were tested on a real Mac for system, application and default-microphone capture, sound trigger, mixed capture, per-app isolation, permissions and graceful reload.
+TapeBar v0.5.4 is an early release. This version has been tested on a real call in its main use case: a 100-minute Messenger call in Brave, recorded to M4A with Application + microphone and a Bluetooth headset for both listening and speaking, with no problems and both sides in sync. Earlier versions were tested on a real Mac for system, application and default-microphone capture, sound trigger, mixed capture, per-app isolation, permissions and graceful reload.
 
 Automated tests cover the menu controller, timing and mixing, file naming, crash recovery and export in every format. They use synthetic audio. Version 0.5.1 was also tested on a real Mac: switching to and from a Bluetooth headset while recording, Safari in application mode, sound detection, quitting Hammerspoon and a helper crash during a recording, and a ten-minute mixed recording with no measurable drift.
 
