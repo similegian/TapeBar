@@ -309,6 +309,28 @@ enum RecoverySelfTest {
         try require(saved.path.hasSuffix(".wav"), "export failed after freeing space")
     }
 
+    /// A recording that cannot save its metadata leaves no folder behind.
+    /// A file size limit of zero makes the write fail, as on a full disk.
+    private static func failedStart(directory: URL) throws {
+        let fm = FileManager.default
+        let folder = directory.appendingPathComponent("FailedStart")
+        try fm.createDirectory(at: folder, withIntermediateDirectories: false)
+        var limit = rlimit()
+        try require(getrlimit(RLIMIT_FSIZE, &limit) == 0, "could not read the file size limit")
+        let handler = signal(SIGXFSZ, SIG_IGN)
+        var none = rlimit(rlim_cur: 0, rlim_max: limit.rlim_max)
+        try require(setrlimit(RLIMIT_FSIZE, &none) == 0, "could not set the file size limit")
+        var message = ""
+        do { _ = try RecordingJournal.create(directory: folder, base: "FailedStart", format: .m4a, bitrate: 96, input: format) }
+        catch { message = error.localizedDescription }
+        let restored = setrlimit(RLIMIT_FSIZE, &limit) == 0
+        signal(SIGXFSZ, handler)
+        try require(restored, "could not restore the file size limit")
+        try require(!message.isEmpty && !message.contains("recovery lock"), "saving metadata did not fail as expected: \(message)")
+        let left = try fm.contentsOfDirectory(atPath: folder.path)
+        try require(left.isEmpty, "a recording that never started left \(left) behind")
+    }
+
     /// Damaged metadata must not be reported as a recording without audio.
     private static func unreadable(directory: URL) throws {
         let fm = FileManager.default
@@ -449,6 +471,7 @@ enum RecoverySelfTest {
         try require(fm.fileExists(atPath: foreign.path), "an unrelated folder was removed")
 
         try unreadable(directory: directory)
+        try failedStart(directory: directory)
         try formatChange(directory: directory)
         try mixedPause(directory: directory)
         try mixedPause(directory: directory, lost: 0.01)
@@ -461,6 +484,6 @@ enum RecoverySelfTest {
         try latePlayback(directory: directory)
         try fullDisk(directory: directory)
         try stalledPause(directory: directory)
-        print("PASS: crash recovery, journal lock, checkpoint seam, collision protection, tail retention, normal formats, headset rates, unreadable metadata, mid-recording format changes, mixed pause boundaries, separate sides, late playback, stalled pauses and a full disk.")
+        print("PASS: crash recovery, journal lock, checkpoint seam, collision protection, tail retention, normal formats, headset rates, unreadable metadata, failed starts, mid-recording format changes, mixed pause boundaries, separate sides, late playback, stalled pauses and a full disk.")
     }
 }
