@@ -44,4 +44,12 @@ struct CheckpointPolicyTests {
     @Test func reserveCoversTheHighestBitrate() {
         #expect(192_000.0 / 8 < 44_100.0 * 3 / 5)
     }
+
+    @Test func wavExportNeedsTheFullSizeAgain() {
+        let mb = CheckpointPolicy.MiB
+        #expect(CheckpointPolicy.wavFits(free: 164 * mb, checkpointBytes: 100 * mb))
+        #expect(!CheckpointPolicy.wavFits(free: 163 * mb, checkpointBytes: 100 * mb))
+        // Two hours as M4A with the recommended 3 GB: a WAV fallback does not fit.
+        #expect(!CheckpointPolicy.wavFits(free: 926_400_000, checkpointBytes: 2_073_600_000))
+    }
 }

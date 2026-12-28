@@ -461,6 +461,13 @@ function makeController() {
     }
     return matches.length === 1 && !otherCopies.has(matches[0].pid) ? matches[0].pid : null;
   }
+  // While a schedule waits, keep track of a restarted copy and of any others that
+  // open, so that one of those is not mistaken for a restart later.
+  function followApplication() {
+    const pid = resolvePID();
+    if (pid !== null) temporaryAppPID = pid;
+    return pid;
+  }
   function applicationProblem() {
     const matches = selectedApps(), name = settings.appName || "this application";
     if (matches.length > 1) return "Several copies of " + name + " are running. Select the one to record under Source.";
@@ -598,13 +605,15 @@ function makeController() {
     if (!Number.isFinite(target) || target <= Date.now()) { alert("Choose a time in the future."); return; }
     if (usesApp()) {
       // Settle now which copy is meant. The application may also be opened later.
-      const pid = resolvePID();
-      if (pid !== null) temporaryAppPID = pid;
-      else if (selectedApps().length) { alert(applicationProblem()); return; }
+      if (followApplication() === null && selectedApps().length) { alert(applicationProblem()); return; }
     }
     schedule = date; phase = "Scheduled"; render();
+    let followedAt = Date.now();
     scheduleTimer = hs.timer.doEvery(1, () => {
-      if (Date.now() < target) return;
+      if (Date.now() < target) {
+        if (usesApp() && Date.now() - followedAt >= 5000) { followedAt = Date.now(); followApplication(); }
+        return;
+      }
       // Never unexpectedly record an event missed by more than a minute (e.g. asleep).
       const missed = Date.now() - target > 60_000;
       cancelSchedule();

@@ -19,6 +19,12 @@ public enum CheckpointPolicy {
         return index
     }
 
+    /// Joining checkpoints into a WAV needs their full size again. Checking first
+    /// avoids filling the disk with an export that cannot finish.
+    public static func wavFits(free: Int64, checkpointBytes: Int64) -> Bool {
+        free >= max(0, checkpointBytes) + 64 * MiB
+    }
+
     public enum DiskStatus: Equatable { case ok, warning, stop }
 
     /// Reserve enough space for the final file: a joined WAV, or an M4A, which is

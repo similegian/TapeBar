@@ -216,6 +216,25 @@ test("A schedule follows a restarted application, but is refused while the copy 
   assert.match(y.alerts.at(-1),/Several copies/);
 });
 
+test("A copy opened while a schedule waits is not taken for a restart",()=>{
+  const copy=pid=>({name:"Browser",kind:"standard",pid,bundleID:"test.browser"});
+  const saved={permissionGuideSeen:true,source:"app",appBundle:"test.browser",appName:"Browser"};
+  const run=steps=>{
+    const options={saved,apps:[copy(42)]}, x=setup(options);
+    find(x.menus[0].menu(),"Schedule recording").fn();
+    x.prompt()(0,"2026-12-28 12:01");
+    for (const pids of steps) { options.apps=pids.map(copy); x.advance(10_000); }
+    x.advance(60_000-steps.length*10_000);
+    return x;
+  };
+  const other=run([[42,43],[43]]);
+  assert.equal(other.tasks.length,0);
+  assert.match(other.app.status().lastError,/did not start.*has quit/);
+  // A restarted copy is followed, and then protected in the same way.
+  assert.equal(arg(run([[],[50],[50,51]]).tasks[0],"--pid"),"50");
+  assert.equal(run([[],[50],[50,51],[51]]).tasks.length,0);
+});
+
 test("A helper crash while finishing is an error that points to recovery",()=>{
   for (const savedFirst of [false,true]) {
     const {app,tasks,alerts}=setup();

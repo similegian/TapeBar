@@ -96,10 +96,10 @@ final class RecordingSession {
     /// Audio captured before `time` is still written, however late it arrives.
     func setPaused(_ paused: Bool, at time: TimeInterval = hostNow()) {
         guard configuration.trigger != .sound else { return }
-        // The mixer places blocks to within this margin, so resume just after it
-        // rather than let any audio from the pause through.
-        let margin = !paused && configuration.source.isMixed ? BlockPlacer.resyncSeconds : 0
-        pauseLock.lock(); pauses.set(paused: paused, at: time + margin); pauseLock.unlock()
+        // The mixer places blocks to within this margin, so pause just before and
+        // resume just after it rather than let any audio from the pause through.
+        let margin = configuration.source.isMixed ? BlockPlacer.resyncSeconds : 0
+        pauseLock.lock(); pauses.set(paused: paused, at: paused ? time - margin : time + margin); pauseLock.unlock()
         queue.async {
             let next: Phase = paused ? .paused : .recording
             guard !self.closed, self.state != next else { return }
