@@ -36,18 +36,18 @@ final class MixedCapture: CaptureSource {
     private let event: ([String: Any]) -> Void
 
     convenience init(application: RunningApp?, microphoneUID: String?, speakerGain: Float, micGain: Float,
-                     event: @escaping ([String: Any]) -> Void) {
+                     layout: ChannelLayout, event: @escaping ([String: Any]) -> Void) {
         self.init(system: SystemCapture(application: application, event: event),
                   microphone: makeMicrophoneCapture(uid: microphoneUID, event: event),
-                  speakerGain: speakerGain, micGain: micGain, event: event)
+                  speakerGain: speakerGain, micGain: micGain, layout: layout, event: event)
     }
 
     /// Separate inputs let the native self-test run the mixer without devices.
     init(system: CaptureSource, microphone: CaptureSource, speakerGain: Float, micGain: Float,
-         event: @escaping ([String: Any]) -> Void) {
+         layout: ChannelLayout = .mixed, event: @escaping ([String: Any]) -> Void) {
         self.system = system
         self.microphone = microphone
-        mixer = TimelineMixer(speakerGain: speakerGain, micGain: micGain)
+        mixer = TimelineMixer(speakerGain: speakerGain, micGain: micGain, layout: layout)
         self.event = event
     }
 

@@ -104,6 +104,7 @@ struct RecordingConfiguration {
     let bitrate: Int
     let speakerGain: Float
     let micGain: Float
+    var layout = ChannelLayout.mixed
     let threshold: Double
     let quietSeconds: Double
     let silenceAction: SilenceAction

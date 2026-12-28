@@ -1,7 +1,7 @@
 {
   "name": "TapeBar",
   "author": "Simi Legian",
-  "version": "0.5.4",
+  "version": "0.6.0",
   "description": "Any app. Any microphone. One recording. Free, open-source audio recorder for Hammerspoon 2.",
   "license": "MIT",
   "minimumHSVersion": "2.0.0"

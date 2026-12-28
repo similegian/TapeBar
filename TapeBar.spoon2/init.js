@@ -1,11 +1,11 @@
 "use strict";
 
-const VERSION = "0.5.4";
+const VERSION = "0.6.0";
 
 const helper = __dirname + "/TapeBarHelper.app/Contents/MacOS/TapeBar";
 const settingsPath = hs.appinfo.configDir + "/tapebar-settings.json";
 const defaults = { source: "system", appBundle: null, appName: null, microphone: null, format: "m4a",
-  directory: "~/Music/TapeBar", threshold: -35, quiet: 3, silence: "split", duration: 0, filenamePrefix: "TapeBar", filenameTemplate: "TapeBar_{date}_{time}_{id}", bitrate: 96, speakerGain: 0.5, micGain: 0.5, permissionGuideSeen: false, hotkeys: false };
+  directory: "~/Music/TapeBar", threshold: -35, quiet: 3, silence: "split", duration: 0, filenamePrefix: "TapeBar", filenameTemplate: "TapeBar_{date}_{time}_{id}", bitrate: 96, speakerGain: 0.5, micGain: 0.5, layout: "mixed", permissionGuideSeen: false, hotkeys: false };
 
 const bitrates = [[64,"Speech, voice notes"],[96,"Calls, videos, everyday use"],[128,"Music"],[192,"High-quality music"]];
 const validPrefix = value => typeof value === "string" && /^[A-Za-z0-9][A-Za-z0-9 _.-]{0,47}$/.test(value);
@@ -76,6 +76,7 @@ function loadSettings() {
       bitrate: bitrates.some(([kbps]) => kbps === saved.bitrate) ? saved.bitrate : defaults.bitrate,
       speakerGain: [0.25,0.5,0.75,1].includes(saved.speakerGain) ? saved.speakerGain : 0.5,
       micGain: [0.25,0.5,0.75,1].includes(saved.micGain) ? saved.micGain : 0.5,
+      layout: saved.layout === "separate" ? "separate" : "mixed",
       permissionGuideSeen: saved.permissionGuideSeen === true,
       hotkeys: saved.hotkeys === true
     };
@@ -500,6 +501,7 @@ function makeController() {
       "--silence",settings.silence,"--duration",String(settings.duration),"--template",settings.filenameTemplate,"--bitrate",String(settings.bitrate),
       "--speaker-gain",String(settings.speakerGain),"--mic-gain",String(settings.micGain)];
     if (pid != null) args.push("--pid", String(pid));
+    if (mixed()) args.push("--layout",settings.layout);
     if (usesMicrophone() && settings.microphone) args.push("--microphone-uid", settings.microphone.uid);
     let pending = "", stderr = ""; stopping = false;
     const receive = (stream, data) => {
@@ -811,10 +813,17 @@ function makeController() {
     ]), submenu("Time limit: " + (settings.duration ? settings.duration+" min" : "None"), [
       toggleOption("No limit","duration",0), ...[1,5,10,15,30,60,120].map(n=>toggleOption(n+" minutes","duration",n))
     ]));
-    if (mixed()) result.push(submenu("Mix levels", [
-      {title:"Playback: " + Math.round(settings.speakerGain*100) + "%",menu:[0.25,0.5,0.75,1].map(n=>toggleOption(Math.round(n*100)+"%","speakerGain",n))},
-      {title:"Microphone: " + Math.round(settings.micGain*100) + "%",menu:[0.25,0.5,0.75,1].map(n=>toggleOption(Math.round(n*100)+"%","micGain",n))}
-    ]));
+    if (mixed()) {
+      // Separate sides are not summed, so they are recorded at their own level.
+      const separate = settings.layout === "separate";
+      const level = (name, key) => ({title:name + " level: " + Math.round(settings[key]*100) + "%", disabled:separate,
+        menu:[0.25,0.5,0.75,1].map(n=>toggleOption(Math.round(n*100)+"%",key,n))});
+      result.push(submenu("Channels: " + (separate ? "Mic left, playback right" : "Mixed"), [
+        toggleOption("Mixed (Both sides in both ears)","layout","mixed"),
+        toggleOption("Mic left, playback right (For editing or transcripts)","layout","separate"),
+        divider, level("Playback","speakerGain"), level("Microphone","micGain")
+      ]));
+    }
     result.push({title:"Choose output folder…",fn:chooseDirectory,disabled:busy},
       item("Open recordings folder",openFolder), recoveryMenu(),divider,
       submenu("Preferences", [

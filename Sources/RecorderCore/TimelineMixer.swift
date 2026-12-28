@@ -15,6 +15,15 @@ public struct StereoBlock {
     }
 }
 
+/// How two mixed inputs share the stereo output.
+public enum ChannelLayout: String {
+    /// Both inputs in both channels, scaled by their gains.
+    case mixed
+    /// Microphone on the left, playback on the right. Each becomes mono and keeps
+    /// its own level: nothing is summed, so no headroom is needed.
+    case separate
+}
+
 public struct TimelineMixer {
     public enum Input { case speaker, microphone }
     private var speaker: [StereoBlock] = []
@@ -24,8 +33,9 @@ public struct TimelineMixer {
     public private(set) var rendered = false
     public let speakerGain: Float
     public let micGain: Float
-    public init(speakerGain: Float = 0.5, micGain: Float = 0.5) {
-        self.speakerGain = speakerGain; self.micGain = micGain
+    public let layout: ChannelLayout
+    public init(speakerGain: Float = 0.5, micGain: Float = 0.5, layout: ChannelLayout = .mixed) {
+        self.speakerGain = speakerGain; self.micGain = micGain; self.layout = layout
     }
 
     public mutating func insert(_ block: StereoBlock, from input: Input) {
@@ -57,9 +67,18 @@ public struct TimelineMixer {
         var sl = [Float](repeating:0,count:count), sr = sl, ml = sl, mr = sl
         Self.paint(speaker, start: start, end: end, left: &sl, right: &sr)
         Self.paint(mic, start: start, end: end, left: &ml, right: &mr)
-        for i in 0..<count {
-            sl[i] = max(-1,min(1, sl[i]*speakerGain + ml[i]*micGain))
-            sr[i] = max(-1,min(1, sr[i]*speakerGain + mr[i]*micGain))
+        switch layout {
+        case .mixed:
+            for i in 0..<count {
+                sl[i] = max(-1,min(1, sl[i]*speakerGain + ml[i]*micGain))
+                sr[i] = max(-1,min(1, sr[i]*speakerGain + mr[i]*micGain))
+            }
+        case .separate:
+            for i in 0..<count {
+                let playback = (sl[i] + sr[i]) / 2
+                sl[i] = max(-1,min(1, (ml[i] + mr[i]) / 2))
+                sr[i] = max(-1,min(1, playback))
+            }
         }
         cursor = end; rendered = true
         speaker.removeAll { $0.end <= end }
