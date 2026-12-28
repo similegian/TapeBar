@@ -1,6 +1,6 @@
 "use strict";
 
-const VERSION = "0.6.0";
+const VERSION = "0.7.0";
 
 const helper = __dirname + "/TapeBarHelper.app/Contents/MacOS/TapeBar";
 const settingsPath = hs.appinfo.configDir + "/tapebar-settings.json";
@@ -208,6 +208,20 @@ function makeController() {
       }).catch(failed);
     } catch (error) { failed(error); }
   }
+  // The user's own code: whatever it does must not affect recording or the menu.
+  function notifySaved(recording) {
+    const callback = controller.onSaved;
+    if (callback === null || callback === undefined) return;
+    const failed = error => {
+      // A failed hs.task only says its exit status; the reason is in its output.
+      const output = typeof error?.stderr === "string" ? error.stderr.trim().slice(0,2000) : "";
+      console.error("TapeBar: onSaved failed: " + String(error?.message || error) + (output ? "\n" + output : ""));
+    };
+    try {
+      if (typeof callback !== "function") throw new Error("it must be a function");
+      Promise.resolve(callback(recording)).catch(failed);
+    } catch (error) { failed(error); }
+  }
   function recoverRecording(recording, asWAV = false) {
     if (!menuBar || active() || permissionDialogOpen || recording.checkpoints === 0) return;
     recoveryGeneration++; recoveryLoading = false; recovering = true;
@@ -232,6 +246,8 @@ function makeController() {
         recoveries = recoveries.filter(r => r.id !== recording.id);
         if (menuBar) alert("Recovered " + basename(lastFile) + (lastWarning ? ". " + lastWarning : ""));
         finished();
+        // The checkpoints do not say how the recording was made.
+        notifySaved({path:response.path, source:null, app:null, layout:null, hasSignal:null, recovered:true});
       }).catch(failed);
     } catch (error) { failed(error); }
   }
@@ -504,6 +520,7 @@ function makeController() {
     if (mixed()) args.push("--layout",settings.layout);
     if (usesMicrophone() && settings.microphone) args.push("--microphone-uid", settings.microphone.uid);
     let pending = "", stderr = ""; stopping = false;
+    const details = {source:settings.source, app:usesApp() ? settings.appName : null, layout:mixed() ? settings.layout : null};
     const receive = (stream, data) => {
       if (stream === "stderr") { stderr = (stderr + data).slice(-4000); return; }
       pending += data;
@@ -548,6 +565,8 @@ function makeController() {
           }
           if (msg.event === "error") { lastError = msg.message; console.error("TapeBar: " + lastError); }
           render();
+          if (msg.event === "saved" && typeof msg.path === "string")
+            notifySaved({path:msg.path, ...details, hasSignal:msg.hasSignal !== false, recovered:false});
         } catch (error) { console.warn("TapeBar: invalid helper message " + line.slice(0,200)); }
       }
     };
@@ -857,7 +876,9 @@ function makeController() {
     if (menuBar) { menuBar.destroy(); menuBar = null; }
   }
 
-  return {
+  const controller = {
+    // Called with each saved recording. Set it in hs.spoons.use()'s config.
+    onSaved: null,
     start() {
       if (menuBar) return this;
       menuBar = hs.menubar.create(false,"TapeBar");
@@ -876,6 +897,7 @@ function makeController() {
     stopRecording,
     status() { return {version:VERSION, phase, seconds, db, lastFile, lastError, lastWarning, signalSeen, mix, actualMicrophone, checkpointSeconds, diskWarning, recoveries:recoveries.length, recovering}; }
   };
+  return controller;
 }
 
 module.exports = makeController();

@@ -114,3 +114,97 @@ The date codes `%Y %y %m %d %H %M %S %a %A %b %B %%` (year, month, day, time, we
 
 **Warnings:** manual capture warns once after eight seconds without signal/buffers. Sound-armed silence is expected, so no intrusive warning is issued while waiting for sound. Saved silent files are flagged but retained. The cassette icon is idle, red filled circle is recording, ear is armed, pause circle is paused, clock is scheduled, hourglass is finishing, and warning triangle indicates a failed/possibly incomplete recording.
 
+## Do something with each recording
+
+Set `onSaved` in your Hammerspoon config to a function, and TapeBar calls it with each recording once the finished file is in your recordings folder:
+
+```js
+hs.spoons.use("TapeBar", {
+  source: "similegian/TapeBar",
+  start: true,
+  config: {
+    onSaved: recording => console.log("Saved " + recording.path)
+  }
+})
+```
+
+| Property | Value |
+| --- | --- |
+| `path` | Full path of the file |
+| `source` | `system`, `app`, `mic`, `system-mic` or `app-mic` |
+| `app` | Name of the selected application, or `null` for other sources |
+| `layout` | `mixed` or `separate` ([separate sides](#separate-sides)), or `null` if only one input was recorded |
+| `hasSignal` | `false` if the file is silent |
+| `recovered` | `true` if you recovered it after an interruption. `source`, `app`, `layout` and `hasSignal` are then `null`, because they are not known. |
+
+With sound detection, each split file gets its own call, and the next one may already be recording. If your function fails, the error is in the Hammerspoon console and the recording is not affected. It does not run for a recording that is finished because you quit Hammerspoon or reload its config; the file is still saved.
+
+### Example: transcribe on your Mac
+
+This writes a text file next to each recording, without sending audio anywhere. TapeBar itself does not need any of these tools.
+
+**1. Install the tools** with [Homebrew](https://brew.sh):
+
+```sh
+brew install ffmpeg whisper-cpp
+```
+
+**2. Download the models:** a Whisper model for English (148 MB) and a small speech detector that skips silence.
+
+```sh
+mkdir -p ~/models
+curl -L -o ~/models/ggml-base.en.bin https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.en.bin
+curl -L -o ~/models/ggml-silero-v5.1.2.bin https://huggingface.co/ggml-org/whisper-vad/resolve/main/ggml-silero-v5.1.2.bin
+```
+
+**3. Edit your config.** In `~/.config/Hammerspoon2/init.js`, replace your TapeBar entry with this. Change `you` in `models` to your user name. On an Intel Mac, change `bin` to `/usr/local/bin/`.
+
+```js
+async function transcribe(recording) {
+  console.log("Saved " + recording.path);
+  if (recording.hasSignal === false) return;
+  const bin = "/opt/homebrew/bin/";
+  const models = "/Users/you/models/";
+  const base = recording.path.replace(/\.[^.]+$/, "");
+  // Transcribe each side on its own, so that a loud one cannot hide a quiet one.
+  const sides = recording.layout === "separate"
+    ? [["Me: ", "pan=mono|c0=c0"], ["Them: ", "pan=mono|c0=c1"]]
+    : [["", "anull"]];
+  const lines = [];
+  for (const [who, filter] of sides) {
+    const part = base + ".transcribing";
+    try {
+      await hs.task.runAsync(bin + "ffmpeg", ["-v", "error", "-i", recording.path, "-af", filter, "-ar", "16000", part + ".wav"]);
+      await hs.task.runAsync(bin + "whisper-cli", ["-m", models + "ggml-base.en.bin", "-f", part + ".wav",
+        "--vad", "-vm", models + "ggml-silero-v5.1.2.bin", "-vp", "200", "-oj", "-of", part]);
+      for (const line of JSON.parse(hs.fs.read(part + ".json")).transcription)
+        lines.push({ at: line.offsets.from, text: who + line.text.trim() });
+    } finally {
+      await hs.task.runAsync("/bin/rm", ["-f", part + ".wav", part + ".json"]);
+    }
+  }
+  lines.sort((a, b) => a.at - b.at);
+  hs.fs.write(base + ".txt", lines.map(line => line.text).join("\n") + "\n");
+  console.log("Transcribed " + base + ".txt");
+}
+
+hs.spoons.use("TapeBar", {
+  source: "similegian/TapeBar",
+  start: true,
+  config: { onSaved: transcribe }
+})
+```
+
+**4. Reload.** Choose **Reload Config** from the Hammerspoon menu.
+
+**5. Choose the channels.** For a call, select **Channels → Mic left, playback right** in TapeBar, so that the transcript shows who is speaking.
+
+**6. Try it.** Record a video talking in your browser for about 15 seconds, pause it, say a sentence yourself and stop the recording. The Hammerspoon console shows `Saved …`, then `Transcribed …`. Open the `.txt` file next to the recording: the video's lines start with `Them:` and yours with `Me:`.
+
+If it fails, the console shows a line starting `TapeBar: onSaved failed` with the reason.
+
+- `Them:` is everything the application played, so everyone else in a group call shares it.
+- Mixed and single-source recordings are transcribed too, without `Me:` and `Them:`. In a mixed recording, a much quieter voice can be missed.
+- For other languages, download a model without `.en` in its name, use it in the code, and add `"-l", "auto"` to the `whisper-cli` arguments.
+- A long call takes a while, and temporarily needs up to about 230 MB per hour.
+- Transcripts contain mistakes. Check anything important against the recording.
