@@ -28,6 +28,21 @@ struct ProcessOwnershipTests {
         #expect(!belongs(11, owner: nil, nil))
     }
 
+    @Test func aRunningCaptureFollowsOwnership() {
+        func change(_ captured: Set<UInt32>, present: Set<UInt32>, eligible: Set<UInt32>) -> ProcessOwnership.Change {
+            ProcessOwnership.change(captured: captured, present: present, eligible: eligible)
+        }
+        #expect(change([1], present: [1, 9], eligible: [1]) == .none)
+        #expect(change([1], present: [1, 2], eligible: [1, 2]) == .update([1, 2]))
+        // One process became ambiguous, then the only one.
+        #expect(change([1, 2], present: [1, 2], eligible: [1]) == .update([1]))
+        #expect(change([1], present: [1], eligible: []) == .release)
+        #expect(change([1], present: [1, 2], eligible: [2]) == .update([2]))
+        // Ended, for example after a call.
+        #expect(change([1], present: [9], eligible: []) == .none)
+        #expect(change([1, 2], present: [1], eligible: [1]) == .none)
+    }
+
     @Test func aRestartedCopyIsNotRecorded() {
         // The new copy may not be in the list of running applications yet.
         #expect(!belongs(51, owner: 50, "com.google.Chrome.helper", running: false))

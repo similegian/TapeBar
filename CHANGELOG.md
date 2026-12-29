@@ -4,7 +4,7 @@
 
 - When you record playback and a microphone, TapeBar now says if part of either arrives too late to be included, during the recording and again when it is saved. Before, short pieces could go missing without a message.
 - If TapeBar is interrupted just after saving a recording, recovering it no longer creates a second copy.
-- If the application you are recording quits, TapeBar says that its audio is no longer recorded. If it is unclear whether audio comes from the selected copy of an application, it is left out.
+- If the application you are recording quits, TapeBar says that its audio is no longer recorded. If it is unclear whether audio comes from the selected copy of an application, it is left out, also when that changes during the recording.
 
 ## 0.7.4
 

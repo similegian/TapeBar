@@ -13,6 +13,22 @@ public enum ProcessOwnership {
         }
     }
 
+    public enum Change: Equatable {
+        case none
+        /// Record exactly these processes.
+        case update(Set<UInt32>)
+        /// Something is recorded that may no longer be, and nothing else is left.
+        case release
+    }
+
+    /// What to do with a running capture of `captured`. `present` are all audio
+    /// processes and `eligible` those that belong to the application now. A
+    /// captured process that has merely ended needs no change.
+    public static func change(captured: Set<UInt32>, present: Set<UInt32>, eligible: Set<UInt32>) -> Change {
+        if captured.intersection(present) == eligible { return .none }
+        return eligible.isEmpty ? .release : .update(eligible)
+    }
+
     /// `owner` is the process that macOS holds responsible for `process`, if known.
     /// `others` are the other running applications.
     public static func belongs(process: Int32?, owner: Int32?, bundleID: String?,
