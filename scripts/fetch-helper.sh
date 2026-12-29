@@ -11,7 +11,7 @@ fi
 # The newest build of the same contents, which can be from an earlier commit.
 name="TapeBarHelper-$(./scripts/build-id.sh)"
 run=$(gh api "repos/$repo/actions/artifacts?name=$name" \
-  --jq '[.artifacts[] | select(.expired | not)] | max_by(.created_at) | .workflow_run.id // empty')
+  --jq '[.artifacts[] | select((.expired | not) and .workflow_run.head_repository_id == .workflow_run.repository_id)] | max_by(.created_at) | .workflow_run.id // empty')
 if [[ -z "$run" ]]; then
   echo "GitHub has no finished build of this source. Push it, open a pull request and wait for the mac job." >&2
   echo "If main has changed the source since, merge main into your branch first." >&2

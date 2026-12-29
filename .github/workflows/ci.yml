@@ -13,30 +13,37 @@ jobs:
   # Mac runners are scarce. Use one only for contents that have not passed yet.
   plan:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
     outputs:
-      id: ${{ steps.id.outputs.id }}
-      mac: ${{ steps.id.outputs.changed == 'true' && steps.passed.outputs.cache-hit != 'true' }}
+      id: ${{ steps.plan.outputs.id }}
+      mac: ${{ steps.plan.outputs.mac }}
     steps:
       # Two commits: the merged pull request and the main branch it is based on.
       - uses: actions/checkout@v7
         with:
           fetch-depth: 2
-      - id: id
+      # The mac job uploads the helper only after its tests have passed, so an
+      # uploaded helper with the same ID means that nothing is left to test.
+      - id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           id=$(./scripts/build-id.sh)
-          changed=true
-          if [[ "$GITHUB_EVENT_NAME" == pull_request && "$(./scripts/build-id.sh HEAD^1)" == "$id" ]]; then changed=false; fi
+          mac=true
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
+            built=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=TapeBarHelper-$id" \
+              --jq '[.artifacts[] | select((.expired | not) and .workflow_run.head_repository_id == .workflow_run.repository_id)] | length')
+            if [[ "$(./scripts/build-id.sh HEAD^1)" == "$id" ]]; then
+              mac=false; echo "Skipping the Mac build: same source as main."
+            elif [[ "$built" != 0 ]]; then
+              mac=false; echo "Skipping the Mac build: this source has already passed."
+            fi
+          fi
           echo "id=$id" >> "$GITHUB_OUTPUT"
-          echo "changed=$changed" >> "$GITHUB_OUTPUT"
-          echo "Build ID $id, different from main: $changed"
-      # The mac job saves this entry only after every step has passed.
-      - id: passed
-        if: github.event_name == 'pull_request'
-        uses: actions/cache/restore@v6
-        with:
-          path: mac-passed
-          key: mac-passed-${{ steps.id.outputs.id }}
-          lookup-only: true
+          echo "mac=$mac" >> "$GITHUB_OUTPUT"
+          echo "Build ID $id, Mac build: $mac"
   quick:
     runs-on: ubuntu-latest
     permissions:
@@ -94,9 +101,3 @@ jobs:
           path: ${{ runner.temp }}/TapeBarHelper.tar.gz
           if-no-files-found: error
           overwrite: true
-      - name: Note that these contents passed
-        run: echo "$GITHUB_RUN_ID" > mac-passed
-      - uses: actions/cache/save@v6
-        with:
-          path: mac-passed
-          key: mac-passed-${{ needs.plan.outputs.id }}
