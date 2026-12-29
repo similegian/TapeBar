@@ -33,6 +33,14 @@ struct MicrophoneDevice {
         return AudioObjectGetPropertyData(id, &prop, 0, nil, &size, &value) == noErr && value != 0
     }
 
+    static func bluetooth(_ id: AudioDeviceID) -> Bool {
+        var prop = property(kAudioDevicePropertyTransportType)
+        var value: UInt32 = 0
+        var size = UInt32(MemoryLayout<UInt32>.size)
+        guard AudioObjectGetPropertyData(id, &prop, 0, nil, &size, &value) == noErr else { return false }
+        return value == kAudioDeviceTransportTypeBluetooth || value == kAudioDeviceTransportTypeBluetoothLE
+    }
+
     private static func inputCapable(_ id: AudioDeviceID) -> Bool {
         var prop = property(kAudioDevicePropertyStreams, scope: kAudioObjectPropertyScopeInput)
         var size: UInt32 = 0
@@ -204,6 +212,8 @@ final class SelectedMicrophoneCapture: CaptureSource {
     private var lastFrameAt: UInt64 = 0
     private var firstErrorAt: UInt64?
     private var deliveryEnabled = false
+    /// Set before the unit starts, then used only by the audio callback.
+    private var switchOnMute: SwitchOnMute?
     private let uid: String
     private let isDefault: Bool
     private let event: ([String: Any]) -> Void
@@ -221,6 +231,7 @@ final class SelectedMicrophoneCapture: CaptureSource {
             throw RecorderError.message("Selected microphone is unavailable. Reconnect it or choose another microphone in TapeBar.")
         }
         self.handler = handler
+        switchOnMute = MicrophoneDevice.bluetooth(selected.id) ? SwitchOnMute() : nil
         do {
             var description = AudioComponentDescription(componentType: kAudioUnitType_Output,
                 componentSubType: kAudioUnitSubType_HALOutput, componentManufacturer: kAudioUnitManufacturer_Apple,
@@ -311,6 +322,12 @@ final class SelectedMicrophoneCapture: CaptureSource {
         buffer.frameLength = frames
         let status = AudioUnitRender(unit, flags, timestamp, 1, frames, buffer.mutableAudioBufferList)
         if status == noErr {
+            // Before the check below, so that the filter hears all of the silence.
+            if switchOnMute != nil, let data = buffer.floatChannelData {
+                switchOnMute?.process((0..<Int(format.channelCount)).map {
+                    UnsafeMutableBufferPointer(start: data[$0], count: Int(buffer.frameLength))
+                }, sampleRate: format.sampleRate)
+            }
             guard noteFrameIfEnabled() else { return noErr }
             let stamp = timestamp.pointee
             handler(buffer, packetStart(stamp.mFlags.contains(.hostTimeValid) ? stamp.mHostTime : nil, buffer: buffer))

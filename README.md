@@ -8,7 +8,7 @@ A free, open-source menu-bar audio recorder for macOS, powered by [Hammerspoon 2
 
 No subscriptions. No accounts. No cloud processing. Your recordings stay on your Mac.
 
-**Version 0.7.3** · MIT licence · Hammerspoon 2 · macOS 27 or later
+**Version 0.7.4** · MIT licence · Hammerspoon 2 · macOS 27 or later
 
 <img src="assets/menu.png" alt="TapeBar menu with recording controls, audio source, microphone, format and recovery options" width="401">
 
