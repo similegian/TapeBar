@@ -33,11 +33,11 @@ The helper is committed, because Hammerspoon installs the Spoon exactly as it is
 
 CI accepts either. Only a helper built by GitHub has a public record of where it was built.
 
-After merging, tag the merge commit on `main` with the version, for example:
+After merging, tag the merge commit on `main` with the version. `-s` signs the tag, which needs a signing key in Git:
 
 ```sh
 git switch main && git pull --ff-only
-git tag -a v0.7.5 -m "TapeBar 0.7.5"
+git tag -s v0.7.5 -m "TapeBar 0.7.5"
 git push origin v0.7.5
 ```
 
