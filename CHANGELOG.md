@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.7.5
+
+- When you record playback and a microphone, TapeBar now says if part of either arrives too late to be included, during the recording and again when it is saved. Before, short pieces could go missing without a message.
+- If TapeBar is interrupted just after saving a recording, recovering it no longer creates a second copy.
+- If the application you are recording quits, TapeBar says that its audio is no longer recorded. If it is unclear whether audio comes from the selected copy of an application, it is left out.
+
 ## 0.7.4
 
 - Recordings no longer start with a short, loud burst of noise when a Bluetooth headset microphone switches on. TapeBar silences the first 0.1 seconds after the headset starts to deliver sound. A headset microphone that is already in use, for example in a call, is not affected.

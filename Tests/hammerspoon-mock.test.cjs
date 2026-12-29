@@ -452,6 +452,19 @@ test("M4A failure keeps and reports the WAV",()=>{
   assert.equal(x.app.status().lastFile,"/tmp/recovery.wav");
   assert.match(x.app.status().lastWarning,/WAV recording was saved/);
 });
+test("Audio that arrived too late is reported once saved, but not a trace of it",()=>{
+  const run=(speakerLost,micLost)=>{
+    const x=setup();
+    x.app.record();
+    event(x.tasks[0],{event:"saved",path:"/tmp/Call.m4a",hasSignal:true});
+    event(x.tasks[0],{event:"mixSummary",speakerSeen:true,micSeen:true,speakerLost,micLost});
+    x.tasks[0].done(0,"exit");
+    return x.app.status().lastWarning;
+  };
+  assert.match(run(0,1.24),/^Saved, but 1\.2 s of microphone audio arrived too late/);
+  assert.match(run(0.5,1),/0\.5 s of playback audio and 1\.0 s of microphone audio/);
+  assert.ok(!run(0.05,0));
+});
 test("Every version number matches spoon.json",()=>{
   const read=p=>fs.readFileSync(path.join(__dirname,"..",p),"utf8");
   const version=JSON.parse(read("TapeBar.spoon2/spoon.json")).version;

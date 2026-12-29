@@ -3,6 +3,7 @@ import AVFoundation
 import CoreAudio
 import Foundation
 import Darwin
+import RecorderCore
 
 /// A buffer and the host time, in seconds, at which its first frame was captured.
 typealias TimedBufferHandler = (AVAudioPCMBuffer, TimeInterval) -> Void
@@ -77,17 +78,17 @@ private let responsiblePID: ((pid_t) -> pid_t)? = {
 private func audioObjects(of app: RunningApp, in objects: [AudioObjectID]) -> [AudioObjectID] {
     // Another regular app can have a bundle identifier that starts with this
     // one's (Chrome and Chrome Canary), so ownership is decided first.
-    let otherApps = Set(RunningApp.all().map(\.id)).subtracting([app.id])
+    let others = RunningApp.all().filter { $0.id != app.id }.map { ProcessOwnership.App(id: $0.id, bundleID: $0.bundleID) }
+    let selected = ProcessOwnership.App(id: app.id, bundleID: app.bundleID)
+    let running = isRunning(app)
     return objects.filter { object in
-        if let process = pid(of: object) {
-            let owner = responsiblePID?(process)
-            if process == app.id || owner == app.id { return true }
-            if otherApps.contains(process) || owner.map(otherApps.contains) == true { return false }
-        }
-        guard let bundle = app.bundleID, let actual = bundleID(of: object) else { return false }
-        return actual == bundle || actual.hasPrefix(bundle + ".")
+        let process = pid(of: object)
+        return ProcessOwnership.belongs(process: process, owner: process.flatMap { responsiblePID?($0) },
+                                        bundleID: bundleID(of: object), to: selected, isRunning: running, others: others)
     }
 }
+
+private func isRunning(_ app: RunningApp) -> Bool { kill(app.id, 0) == 0 || errno != ESRCH }
 
 private func readTapFormat(_ tap: AudioObjectID) throws -> AVAudioFormat {
     var property = address(kAudioTapPropertyFormat)
@@ -152,6 +153,7 @@ final class SystemCapture: CaptureSource {
     private var reportedLoss = false
     private var waiting = false
     private var announcedWaiting = false
+    private var applicationQuit = false
     private var monitor: Timer?
     private var openedAt = 0.0
     private var stallDelay = SystemCapture.stallSeconds
@@ -184,7 +186,9 @@ final class SystemCapture: CaptureSource {
     /// A running tap delivers buffers even during silence, so none at all means
     /// that it has stalled. Retry ever less often, and report it only once.
     private func checkForStall() {
-        guard handler != nil, pendingReopen == nil else { return }
+        guard handler != nil else { return }
+        checkApplication()
+        guard !applicationQuit, pendingReopen == nil else { return }
         if waiting { attachIfReady(); return }
         clockLock.lock(); let heard = lastAudio; clockLock.unlock()
         if heard > openedAt {
@@ -197,6 +201,19 @@ final class SystemCapture: CaptureSource {
         }
         event(["event": "diagnostic", "message": "Playback capture stopped delivering audio; reconnecting."])
         reopen(after: 0)
+    }
+
+    /// A copy opened later is a different application to macOS and is not recorded,
+    /// so say so instead of continuing without playback.
+    private func checkApplication() {
+        guard !applicationQuit, let app = application, !isRunning(app) else { return }
+        applicationQuit = true
+        reportedLoss = true // no further message about lost playback
+        if announcedWaiting {
+            announcedWaiting = false
+            event(["event": "playbackWaiting", "waiting": false])
+        }
+        event(["event": "inputChanged", "message": "\(app.name) has quit, so its audio is no longer recorded. If you open it again, start a new recording."])
     }
 
     /// Called when the list of audio processes changes, and every second in case

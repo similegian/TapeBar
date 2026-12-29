@@ -80,6 +80,22 @@ struct TimelineMixerTests {
         #expect(c.right == [1])
     }
 
+    @Test func lateFramesAreCountedPerInputButRepeatsAreNot() {
+        var mixer = TimelineMixer()
+        let zeros = [Float](repeating:0,count:4)
+        mixer.insert(StereoBlock(start:0,left:zeros + zeros,right:zeros + zeros),from:.speaker)
+        #expect(mixer.take(6) != nil)
+        mixer.insert(StereoBlock(start:0,left:zeros,right:zeros),from:.microphone) // all late
+        #expect(mixer.lostMic == 4)
+        mixer.insert(StereoBlock(start:4,left:zeros,right:zeros),from:.microphone) // half late
+        #expect(mixer.lostMic == 6)
+        mixer.insert(StereoBlock(start:4,left:zeros,right:zeros),from:.microphone) // a repeat
+        mixer.insert(StereoBlock(start:8,left:zeros,right:zeros),from:.microphone) // in time
+        #expect(mixer.lostMic == 6)
+        mixer.insert(StereoBlock(start:2,left:zeros,right:zeros),from:.speaker) // a repeat
+        #expect(mixer.lostSpeaker == 0)
+    }
+
     @Test func oldFramesCannotModifyAlreadyWrittenOutput() throws {
         var mixer = TimelineMixer(speakerGain:1,micGain:1)
         mixer.insert(StereoBlock(start:0,left:[1,1,0.5,0.25],right:[1,1,0.5,0.25]),from:.speaker)

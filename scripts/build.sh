@@ -6,11 +6,13 @@ if [[ "$(uname -s)" != Darwin ]]; then echo "Build on a Mac running macOS 14.2 o
 if ! xcrun --find swift >/dev/null 2>&1; then echo "Install Apple's Command Line Tools: xcode-select --install" >&2; exit 1; fi
 # spoon.json is the only place where the version is set.
 version=$(plutil -extract version raw -expect string TapeBar.spoon2/spoon.json)
-# The version is in the file name, so that a new version always links again.
-plist="$ROOT/.build/Info-$version.plist"
+source=$(./scripts/source-id.sh)
+# Both are in the file name, so that a change always links again.
+plist="$ROOT/.build/Info-$version-$source.plist"
 mkdir -p "$ROOT/.build"
 cp Resources/Info.plist "$plist"
 plutil -insert CFBundleShortVersionString -string "$version" "$plist"
+plutil -insert TapeBarSourceID -string "$source" "$plist"
 # Embed usage descriptions in the executable too; it is launched as a child task.
 flags=(-Xlinker -sectcreate -Xlinker __TEXT -Xlinker __info_plist -Xlinker "$plist")
 swift build -c release "${flags[@]}"
