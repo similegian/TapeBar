@@ -33,7 +33,15 @@ The helper is committed, because Hammerspoon installs the Spoon exactly as it is
 
 CI accepts either. Only a helper built by GitHub has a public record of where it was built.
 
-Hammerspoon only offers an update when the version in `spoon.json` changes.
+After merging, tag the merge commit on `main` with the version. `-s` signs the tag, which needs a signing key in Git:
+
+```sh
+git switch main && git pull --ff-only
+git tag -s v0.7.5 -m "TapeBar 0.7.5"
+git push origin v0.7.5
+```
+
+Hammerspoon only offers an update when the version in `spoon.json` changes. Tags do not affect updates.
 
 GitHub signs a record of each helper it builds. Anyone can check a committed helper that came from GitHub:
 
