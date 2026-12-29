@@ -58,7 +58,7 @@ swift test                             # timing, mixing, naming and recovery log
 GitHub Actions runs these on pull requests:
 
 - **`quick`**, on Linux: the controller tests, and a check that the committed helper has the version in `spoon.json`.
-- **`mac`**: the unit tests, the helper build and the recovery test. Mac runners are scarce, so this job is skipped when the files it depends on (listed in `scripts/build-id.sh`) are the same as on `main`, or have already passed in the same pull request.
+- **`mac`**: the unit tests, the helper build and the recovery test. Mac runners are scarce, so this job is skipped when the files it depends on (listed in `scripts/build-id.sh`) are the same as on `main`, or when a helper that GitHub built from the same files can still be downloaded. If a build fails only because no runner was available, choose **Re-run failed jobs**.
 
 Nothing runs again after a merge. To test `main` itself, start the CI workflow by hand from the Actions tab.
 
