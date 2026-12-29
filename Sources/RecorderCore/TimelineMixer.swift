@@ -31,6 +31,11 @@ public struct TimelineMixer {
     public private(set) var cursor: Int64?
     public private(set) var latestEnd: Int64?
     public private(set) var rendered = false
+    /// Frames of each input that arrived after their place was already written.
+    public private(set) var lostSpeaker: Int64 = 0
+    public private(set) var lostMic: Int64 = 0
+    private var speakerEnd = Int64.min
+    private var micEnd = Int64.min
     public let speakerGain: Float
     public let micGain: Float
     public let layout: ChannelLayout
@@ -40,7 +45,21 @@ public struct TimelineMixer {
 
     public mutating func insert(_ block: StereoBlock, from input: Input) {
         guard block.end > block.start else { return }
-        if let cursor, rendered && block.end <= cursor { return }
+        // Frames that repeat what the same input already delivered are not a loss.
+        let written = rendered ? cursor : nil
+        func lost(after end: Int64) -> Int64 {
+            guard let written else { return 0 }
+            return max(0, min(block.end, written) - max(block.start, end))
+        }
+        switch input {
+        case .speaker:
+            lostSpeaker += lost(after: speakerEnd)
+            speakerEnd = max(speakerEnd, block.end)
+        case .microphone:
+            lostMic += lost(after: micEnd)
+            micEnd = max(micEnd, block.end)
+        }
+        if let written, block.end <= written { return }
         if cursor == nil { cursor = block.start }
         else if !rendered, let old = cursor { cursor = min(old,block.start) }
         latestEnd = max(latestEnd ?? block.end,block.end)

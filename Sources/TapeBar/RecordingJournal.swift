@@ -29,6 +29,14 @@ struct JournalManifest: Codable {
     }
 }
 
+/// Written just before an export gets its final name. If the helper stops before
+/// the journal is removed, recovery then finds that file instead of saving a copy.
+private struct Publication: Codable {
+    let name: String
+    let inode: UInt64
+    let bytes: UInt64
+}
+
 private struct JournalBusy: LocalizedError {
     var errorDescription: String? { "Recording is still in use by another helper. Try again after it finishes." }
 }
@@ -38,6 +46,7 @@ final class RecordingJournal {
     private static let completedPrefix = ".tapebar-completed-"
     private static let pendingName = "unsealed.wav"
     private static let manifestName = "manifest.json"
+    private static let publicationName = "published.json"
     private let fm = FileManager.default
     let folder: URL
     let manifest: JournalManifest
@@ -57,6 +66,9 @@ final class RecordingJournal {
         }
         return free
     }
+
+    /// Lets the native self-test stop between saving a file and removing its journal.
+    var afterPublish: () throws -> Void = {}
 
     var checkpointSeconds: Double { Double(sealedFrames) / manifest.sampleRate }
     var stagedBytes: Int64 {
@@ -355,6 +367,36 @@ final class RecordingJournal {
         return total
     }
 
+    private func identity(_ url: URL) -> (inode: UInt64, bytes: UInt64)? {
+        guard let attributes = try? fm.attributesOfItem(atPath: url.path),
+              attributes[.type] as? FileAttributeType == .typeRegular,
+              let inode = (attributes[.systemFileNumber] as? NSNumber)?.uint64Value,
+              let bytes = (attributes[.size] as? NSNumber)?.uint64Value else { return nil }
+        return (inode, bytes)
+    }
+
+    /// Best effort: without this record, an interruption can only lead to a second
+    /// copy, which is no reason to refuse to save the recording.
+    private func recordPublication(of file: URL, as name: String) {
+        guard let id = identity(file),
+              let data = try? JSONEncoder().encode(Publication(name: name, inode: id.inode, bytes: id.bytes)) else { return }
+        let url = folder.appendingPathComponent(Self.publicationName)
+        guard (try? data.write(to: url, options: .atomic)) != nil else { return }
+        try? Self.syncFile(url)
+        Self.syncDirectory(folder)
+    }
+
+    /// The file this journal was already saved to. It must be the same file, not
+    /// just the same name; otherwise the checkpoints are exported again.
+    private func publishedFile() -> URL? {
+        guard let data = try? Data(contentsOf: folder.appendingPathComponent(Self.publicationName)),
+              let record = try? JSONDecoder().decode(Publication.self, from: data),
+              !record.name.isEmpty, !record.name.contains("/") else { return nil }
+        let url = folder.deletingLastPathComponent().appendingPathComponent(record.name)
+        guard let id = identity(url), id.inode == record.inode, id.bytes == record.bytes else { return nil }
+        return url
+    }
+
     /// Only called on the serial export worker, or from an explicitly requested
     /// recovery process. No capture callbacks or permission prompts here.
     func export(asWAV: Bool = false) throws -> Exported {
@@ -364,6 +406,9 @@ final class RecordingJournal {
         let requested: RecordingFormat = asWAV ? .wav : RecordingFormat(rawValue: manifest.format)!
         var actual = requested
         var warning: String? = hasTail ? "Recovered sealed checkpoints; the last unsealed segment was retained separately." : nil
+        if let saved = publishedFile(), !asWAV || saved.pathExtension == RecordingFormat.wav.ext {
+            return finish(saved, hasTail: hasTail, warning: warning)
+        }
         // A previous crash in export may have left large duplicate scratch
         // files. With the journal lock held and all original checkpoints intact,
         // remove only temporary outputs with our exact generated naming pattern.
@@ -420,9 +465,19 @@ final class RecordingJournal {
             destination = directory.appendingPathComponent(name).appendingPathExtension(actual.ext)
             suffix += 1
         } while fm.fileExists(atPath: destination.path)
+        recordPublication(of: temporary, as: destination.lastPathComponent)
         // Rename on the same volume; never replace an existing recording.
         try fm.moveItem(at: temporary, to: destination)
         Self.syncDirectory(directory)
+        try afterPublish()
+        return finish(destination, hasTail: hasTail, warning: warning)
+    }
+
+    /// Remove the journal of a recording that is safely saved.
+    private func finish(_ destination: URL, hasTail: Bool, warning: String?) -> Exported {
+        let directory = folder.deletingLastPathComponent()
+        let nonce = UUID().uuidString
+        var warning = warning
         // Retain any unsealed tail separately; it may contain salvageable PCM.
         // Move it only after the complete recovered output is safely published.
         do {

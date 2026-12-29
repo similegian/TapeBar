@@ -37,6 +37,10 @@ if [[ "$actual" != "$expected" ]]; then
   echo "Helper version does not match spoon.json: $actual (expected $expected)" >&2
   exit 1
 fi
+if [[ "$(plutil -extract TapeBarSourceID raw -expect string "$new/Contents/Info.plist")" != "$(./scripts/source-id.sh)" ]]; then
+  echo "The helper was built from different source files." >&2
+  exit 1
+fi
 
 # The same three files are always replaced, so nothing needs deleting first.
 app=TapeBar.spoon2/TapeBarHelper.app

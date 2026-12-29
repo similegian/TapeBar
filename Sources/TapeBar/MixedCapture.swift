@@ -33,6 +33,9 @@ final class MixedCapture: CaptureSource {
     private var micLastAt = Date.distantPast
     private var lastMeter = Date.distantPast
     private var lastIngest: UInt64?
+    /// Late audio, in seconds per input, that is worth telling the user about.
+    private static let lossSeconds = 0.2
+    private var lossReported: Set<TimelineMixer.Input> = []
     private let event: ([String: Any]) -> Void
 
     convenience init(application: RunningApp?, microphoneUID: String?, speakerGain: Float, micGain: Float,
@@ -139,6 +142,7 @@ final class MixedCapture: CaptureSource {
             if db > SignalDiagnostics.floorDB { micSeen = true }
         }
         mixer.insert(block,from:input)
+        reportLoss(input)
         if ready { drain(flush:false) }
         if now.timeIntervalSince(lastMeter) >= 0.25 {
             lastMeter = now
@@ -148,6 +152,14 @@ final class MixedCapture: CaptureSource {
                    "micRecent":now.timeIntervalSince(micLastAt)<2])
             speakerLevel = -120; micLevel = -120
         }
+    }
+
+    /// Single late blocks are too short to hear, but they can add up.
+    private func reportLoss(_ input: TimelineMixer.Input) {
+        let lost = Double(input == .speaker ? mixer.lostSpeaker : mixer.lostMic) / rate
+        guard lost >= Self.lossSeconds, lossReported.insert(input).inserted else { return }
+        let name = input == .speaker ? "playback" : "microphone"
+        event(["event":"inputChanged","message":"Some \(name) audio arrives too late and is missing from the recording."])
     }
 
     private func drain(flush: Bool) {
@@ -190,7 +202,10 @@ final class MixedCapture: CaptureSource {
         queue.sync {
             if running {
                 drain(flush:true)
-                if ready { event(["event":"mixSummary","speakerSeen":speakerSeen,"micSeen":micSeen]) }
+                if ready {
+                    event(["event":"mixSummary","speakerSeen":speakerSeen,"micSeen":micSeen,
+                           "speakerLost":Double(mixer.lostSpeaker)/rate,"micLost":Double(mixer.lostMic)/rate])
+                }
             }
             running = false; output = nil
         }

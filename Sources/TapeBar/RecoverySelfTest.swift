@@ -331,6 +331,67 @@ enum RecoverySelfTest {
         try require(left.isEmpty, "a recording that never started left \(left) behind")
     }
 
+    /// Stopping after the file is saved but before its journal is removed must not
+    /// lead to a second copy. If that file is gone, the audio is exported again.
+    private static func interruptedPublication(directory: URL) throws {
+        let fm = FileManager.default
+        for (kind, removed) in [(RecordingFormat.m4a, false), (.wav, false), (.m4a, true)] {
+            let folder = directory.appendingPathComponent("Published-\(kind.ext)-\(removed)")
+            try fm.createDirectory(at: folder, withIntermediateDirectories: false)
+            var journal: RecordingJournal? = try RecordingJournal.create(directory: folder, base: "Published", format: kind, bitrate: 96, input: format)
+            let id = String(journal!.folder.lastPathComponent.dropFirst(RecordingJournal.prefix.count))
+            try writeSeconds(2, value: 0.1, to: journal!)
+            try journal!.seal(event: { _ in })
+            journal!.afterPublish = { throw RecorderError.message("interrupted") }
+            var interrupted = false
+            do { _ = try journal!.export() } catch { interrupted = error.localizedDescription == "interrupted" }
+            journal = nil
+            let file = folder.appendingPathComponent("Published." + kind.ext)
+            try require(interrupted && fm.fileExists(atPath: file.path), "the interruption did not happen after saving")
+            try require(try RecordingJournal.list(directory: folder).count == 1, "the interrupted journal is not listed")
+            if removed { // Another file with the same name is not this recording.
+                try fm.removeItem(at: file)
+                try Data("other".utf8).write(to: file)
+            }
+            let result = try RecordingJournal.recover(directory: folder, id: id, asWAV: false)
+            let expected = removed ? "Published-001." + kind.ext : file.lastPathComponent
+            try require(URL(fileURLWithPath: result.path).lastPathComponent == expected && result.warning == nil,
+                        "recovery after saving returned \(result.path)")
+            let names = try fm.contentsOfDirectory(atPath: folder.path)
+            try require(names.count == (removed ? 2 : 1), "recovery after saving left \(names)")
+        }
+    }
+
+    /// Blocks that arrive just behind the written audio cannot be used. The user
+    /// must be told once, and the total reported at the end.
+    private static func lateBlocks() throws {
+        for lag in [3, 6] {
+            let speaker = ManualSource(), microphone = ManualSource()
+            let lock = NSLock()
+            var notices: [String] = [], errors = 0
+            var lost = (speaker: -1.0, mic: -1.0)
+            let mixed = MixedCapture(system: speaker, microphone: microphone, speakerGain: 0.5, micGain: 0.5) { message in
+                lock.lock(); defer { lock.unlock() }
+                switch message["event"] as? String {
+                case "inputChanged": notices.append(message["message"] as? String ?? "")
+                case "error": errors += 1
+                case "mixSummary": lost = (message["speakerLost"] as? Double ?? -1, message["micLost"] as? Double ?? -1)
+                default: break
+                }
+            }
+            try mixed.startTimed { _, _ in }
+            for block in 0..<20 {
+                speaker.send(level: 0.1, at: 100 + Double(block) / 10)
+                if block >= lag { microphone.send(level: 0.1, at: 100 + Double(block - lag) / 10) }
+                usleep(2_000)
+            }
+            mixed.stop()
+            try require(errors == 0 && lost.speaker == 0, "late microphone blocks: \(errors) errors, \(lost)")
+            if lag == 3 { try require(notices.isEmpty && lost.mic == 0, "audio within the reorder window counted as lost: \(lost)") }
+            else { try require(notices.count == 1 && notices[0].contains("microphone") && lost.mic > 1, "lost audio was not reported: \(notices), \(lost)") }
+        }
+    }
+
     /// Damaged metadata must not be reported as a recording without audio.
     private static func unreadable(directory: URL) throws {
         let fm = FileManager.default
@@ -472,6 +533,8 @@ enum RecoverySelfTest {
 
         try unreadable(directory: directory)
         try failedStart(directory: directory)
+        try interruptedPublication(directory: directory)
+        try lateBlocks()
         try formatChange(directory: directory)
         try mixedPause(directory: directory)
         try mixedPause(directory: directory, lost: 0.01)
@@ -484,6 +547,6 @@ enum RecoverySelfTest {
         try latePlayback(directory: directory)
         try fullDisk(directory: directory)
         try stalledPause(directory: directory)
-        print("PASS: crash recovery, journal lock, checkpoint seam, collision protection, tail retention, normal formats, headset rates, unreadable metadata, failed starts, mid-recording format changes, mixed pause boundaries, separate sides, late playback, stalled pauses and a full disk.")
+        print("PASS: crash recovery, journal lock, checkpoint seam, collision protection, tail retention, normal formats, headset rates, unreadable metadata, failed starts, interrupted publication, late blocks, mid-recording format changes, mixed pause boundaries, separate sides, late playback, stalled pauses and a full disk.")
     }
 }

@@ -3,6 +3,7 @@ import AVFoundation
 import CoreAudio
 import Foundation
 import Darwin
+import RecorderCore
 
 /// A buffer and the host time, in seconds, at which its first frame was captured.
 typealias TimedBufferHandler = (AVAudioPCMBuffer, TimeInterval) -> Void
@@ -77,17 +78,17 @@ private let responsiblePID: ((pid_t) -> pid_t)? = {
 private func audioObjects(of app: RunningApp, in objects: [AudioObjectID]) -> [AudioObjectID] {
     // Another regular app can have a bundle identifier that starts with this
     // one's (Chrome and Chrome Canary), so ownership is decided first.
-    let otherApps = Set(RunningApp.all().map(\.id)).subtracting([app.id])
+    let others = RunningApp.all().filter { $0.id != app.id }.map { ProcessOwnership.App(id: $0.id, bundleID: $0.bundleID) }
+    let selected = ProcessOwnership.App(id: app.id, bundleID: app.bundleID)
+    let running = isRunning(app)
     return objects.filter { object in
-        if let process = pid(of: object) {
-            let owner = responsiblePID?(process)
-            if process == app.id || owner == app.id { return true }
-            if otherApps.contains(process) || owner.map(otherApps.contains) == true { return false }
-        }
-        guard let bundle = app.bundleID, let actual = bundleID(of: object) else { return false }
-        return actual == bundle || actual.hasPrefix(bundle + ".")
+        let process = pid(of: object)
+        return ProcessOwnership.belongs(process: process, owner: process.flatMap { responsiblePID?($0) },
+                                        bundleID: bundleID(of: object), to: selected, isRunning: running, others: others)
     }
 }
+
+private func isRunning(_ app: RunningApp) -> Bool { kill(app.id, 0) == 0 || errno != ESRCH }
 
 private func readTapFormat(_ tap: AudioObjectID) throws -> AVAudioFormat {
     var property = address(kAudioTapPropertyFormat)
@@ -142,10 +143,11 @@ final class SystemCapture: CaptureSource {
     private let event: ([String: Any]) -> Void
     // Used only on callbackQueue once capture is running.
     private var format: AVAudioFormat?
-    private var tapped: Set<AudioObjectID> = []
     private var listeners: [(AudioObjectID, AudioObjectPropertySelector, DispatchQueue, AudioObjectPropertyListenerBlock)] = []
     private let callbackQueue = DispatchQueue(label: "tapebar.hal-callback", qos: .userInitiated)
     // Used only on the main queue.
+    private var tapped: Set<AudioObjectID> = []
+    private var tapDescription: CATapDescription?
     private var handler: TimedBufferHandler?
     private var outputListener: AudioObjectPropertyListenerBlock?
     private var pendingReopen: DispatchWorkItem?
@@ -184,8 +186,13 @@ final class SystemCapture: CaptureSource {
     /// A running tap delivers buffers even during silence, so none at all means
     /// that it has stalled. Retry ever less often, and report it only once.
     private func checkForStall() {
-        guard handler != nil, pendingReopen == nil else { return }
+        guard handler != nil else { return }
+        if endIfApplicationQuit() { return }
+        guard pendingReopen == nil else { return }
         if waiting { attachIfReady(); return }
+        // Another copy can open without any change to the audio processes.
+        reconcile()
+        guard pendingReopen == nil else { return }
         clockLock.lock(); let heard = lastAudio; clockLock.unlock()
         if heard > openedAt {
             if Self.now() - heard < 1 { recovered() }
@@ -197,6 +204,19 @@ final class SystemCapture: CaptureSource {
         }
         event(["event": "diagnostic", "message": "Playback capture stopped delivering audio; reconnecting."])
         reopen(after: 0)
+    }
+
+    /// A copy opened later is a different application to macOS and is not recorded,
+    /// so playback ends here for this recording. A microphone continues.
+    private func endIfApplicationQuit() -> Bool {
+        guard let app = application, !isRunning(app) else { return false }
+        stop()
+        if announcedWaiting {
+            announcedWaiting = false
+            event(["event": "playbackWaiting", "waiting": false])
+        }
+        event(["event": "inputChanged", "message": "\(app.name) has quit, so its audio is no longer recorded. If you open it again, start a new recording."])
+        return true
     }
 
     /// Called when the list of audio processes changes, and every second in case
@@ -227,6 +247,7 @@ final class SystemCapture: CaptureSource {
         let work = DispatchWorkItem { [weak self] in
             guard let self, let handler = self.handler else { return }
             self.pendingReopen = nil
+            if self.endIfApplicationQuit() { return }
             self.close()
             do {
                 try self.open(handler)
@@ -309,7 +330,8 @@ final class SystemCapture: CaptureSource {
             try check(AudioDeviceStart(aggregate, proc), "Starting system audio capture")
             started = true
             openedAt = Self.now()
-            observeChanges(description)
+            tapDescription = description
+            observeChanges()
             if announcedWaiting {
                 announcedWaiting = false
                 event(["event": "playbackWaiting", "waiting": false])
@@ -332,27 +354,39 @@ final class SystemCapture: CaptureSource {
         event(["event": "playbackWaiting", "waiting": true])
     }
 
-    /// Best effort: if a listener or an update fails, capture simply continues
-    /// with the processes and format it started with.
-    private func observeChanges(_ description: CATapDescription) {
+    private func observeChanges() {
         let tap = self.tap
         // The output device can change the tap's sample rate during capture.
         listen(tap, kAudioTapPropertyFormat) { [weak self] in
             if let updated = try? readTapFormat(tap) { self?.format = updated }
         }
-        guard let app = application else { return }
+        guard application != nil else { return }
         // Browsers can start or replace their audio process during capture.
         listen(AudioObjectID(kAudioObjectSystemObject), kAudioHardwarePropertyProcessObjectList) { [weak self] in
-            guard let self, let objects = try? processObjects() else { return }
-            let current = Set(audioObjects(of: app, in: objects))
-            guard !current.isSubset(of: self.tapped) else { return }
-            description.processes = Array(current)
+            DispatchQueue.main.async { self?.reconcile() }
+        }
+    }
+
+    /// Record the processes that belong to the application now, and no others.
+    private func reconcile() {
+        guard handler != nil, !waiting, pendingReopen == nil, let app = application, let description = tapDescription,
+              let objects = try? processObjects() else { return }
+        switch ProcessOwnership.change(captured: tapped, present: Set(objects), eligible: Set(audioObjects(of: app, in: objects))) {
+        case .none: return
+        case .update(let eligible):
+            description.processes = Array(eligible)
             var property = address(kAudioTapPropertyDescription)
             var value = Unmanaged.passUnretained(description)
             let status = AudioObjectSetPropertyData(tap, &property, 0, nil,
                 UInt32(MemoryLayout<Unmanaged<CATapDescription>>.size), &value)
-            if status == noErr { self.tapped = current }
+            if status == noErr { tapped = eligible; return }
+            event(["event": "diagnostic", "message": "Could not update playback capture (Core Audio error \(status)); reconnecting."])
+        case .release:
+            event(["event": "diagnostic", "message": "It is no longer clear which application is playing; playback capture released."])
         }
+        // Closes the tap at once. Without an eligible process, it then waits for one.
+        close()
+        reopen(after: 0)
     }
 
     private func listen(_ object: AudioObjectID, _ selector: AudioObjectPropertySelector, _ action: @escaping () -> Void) {
@@ -384,7 +418,9 @@ final class SystemCapture: CaptureSource {
             tap = kAudioObjectUnknown
         }
         // Let a callback that is already running finish before any reopen.
-        callbackQueue.sync { format = nil; tapped = [] }
+        callbackQueue.sync { format = nil }
+        tapped = []
+        tapDescription = nil
     }
 
     deinit { stop() }

@@ -596,6 +596,11 @@ function makeController() {
           const side = !mixSummary.speakerSeen && !mixSummary.micSeen ? "both inputs" : !mixSummary.speakerSeen ? "playback" : "microphone";
           lastWarning = "Saved, but no " + side + " signal detected.";
         }
+        const lost = [["playback",mixSummary?.speakerLost],["microphone",mixSummary?.micLost]].filter(([,s]) => s > 0)
+          .map(([side,s]) => ({side, s, text:s.toFixed(1) + " s of " + side + " audio"}));
+        if (lost.length) console.log("TapeBar: late audio lost: " + lost.map(x => x.side + " " + x.s.toFixed(3) + " s").join(", "));
+        const missing = lost.filter(x => x.s >= 0.2).map(x => x.text);
+        if (filesSaved && missing.length) lastWarning = [lastWarning,"Saved, but " + missing.join(" and ") + " arrived too late and is missing."].filter(Boolean).join(" ");
         if (encodingWarning) lastWarning = [encodingWarning,lastWarning].filter(Boolean).join(" ");
         // The helper handles ordinary termination itself, so a signal is always a crash.
         if (reason === "uncaughtSignal" && !lastError)
