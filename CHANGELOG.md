@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.7.4
+
+- Recordings no longer start with a short, loud burst of noise when a Bluetooth headset microphone switches on. TapeBar silences the first 0.1 seconds after the headset starts to deliver sound. A headset microphone that is already in use, for example in a call, is not affected.
+
 ## 0.7.3
 
 - **Channels** says when the playback and microphone levels add up to more than 100%, because loud sound may then clip.
