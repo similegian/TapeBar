@@ -29,7 +29,7 @@ Reload the config after each change, and do not rebuild while recording.
 The helper is committed, because Hammerspoon installs the Spoon exactly as it is in the repository. For a release, change the version in `TapeBar.spoon2/spoon.json` on a branch, and update the changelog and the version at the top of the README. The menu and the helper take their version from `spoon.json`. Then choose where the helper comes from:
 
 - **Built on your Mac:** run `./scripts/build.sh`, test the helper, and commit it together with its source.
-- **Built by GitHub:** commit the source, push and open a pull request. When CI has built the helper, run `./scripts/fetch-helper.sh`, test the helper, commit it and push. The script needs the [GitHub CLI](https://cli.github.com). It verifies that this repository's workflow built the helper for your commit. Until you commit the new helper, the last CI check fails, because the old one has the previous version.
+- **Built by GitHub:** commit the source, push and open a pull request. When CI has built the helper, run `./scripts/fetch-helper.sh`, test the helper, commit it and push. The script needs the [GitHub CLI](https://cli.github.com). It verifies that this repository's workflow built the helper. Until you commit the new helper, the `quick` job fails, because the old one has the previous version.
 
 CI accepts either. Only a helper built by GitHub has a public record of where it was built.
 
@@ -53,7 +53,14 @@ swift test                             # timing, mixing, naming and recovery log
 ./scripts/test-recovery.sh             # crash recovery and export, needs a build
 ```
 
-`swift test` uses Swift Testing and works with the Command Line Tools alone (Swift 6 or later). Node is only needed for the controller tests. GitHub Actions runs all of these on pull requests. It does not run them again after a merge; to test `main` itself, start the CI workflow by hand from the Actions tab.
+`swift test` uses Swift Testing and works with the Command Line Tools alone (Swift 6 or later). Node is only needed for the controller tests.
+
+GitHub Actions runs these on pull requests:
+
+- **`quick`**, on Linux: the controller tests, and a check that the committed helper has the version in `spoon.json`.
+- **`mac`**: the unit tests, the helper build and the recovery test. Mac runners are scarce, so this job is skipped when the files it depends on (listed in `scripts/build-id.sh`) are the same as on `main`, or when a helper that GitHub built from the same files can still be downloaded. If a build fails only because no runner was available, choose **Re-run failed jobs**.
+
+Nothing runs again after a merge. To test `main` itself, start the CI workflow by hand from the Actions tab.
 
 The recovery test needs no permissions and records no real audio. In a temporary folder it writes 67 seconds of synthetic PCM, simulates a hard process exit after six checkpoints, and recovers the first 60 seconds. It checks the exact duration, the checkpoint seam, filename collisions, that a live recording cannot be recovered or discarded, and that the unsealed tail is kept. It also exports WAV and M4A, covers headset sample rates and a device switch during recording, and checks that the helper survives a closed Hammerspoon pipe.
 

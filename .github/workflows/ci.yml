@@ -3,10 +3,74 @@ name: CI
 on:
   pull_request:
   workflow_dispatch:
+# A new push replaces the older build of the same pull request.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
 permissions:
   contents: read
 jobs:
-  test:
+  # Mac runners are scarce. Use one only for contents that have not passed yet.
+  plan:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      id: ${{ steps.plan.outputs.id }}
+      mac: ${{ steps.plan.outputs.mac }}
+    steps:
+      # Two commits: the merged pull request and the main branch it is based on.
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+      # The mac job uploads the helper only after its tests have passed, so an
+      # uploaded helper with the same ID means that nothing is left to test.
+      - id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          id=$(./scripts/build-id.sh)
+          mac=true
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
+            built=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=TapeBarHelper-$id" \
+              --jq '[.artifacts[] | select((.expired | not) and .workflow_run.head_repository_id == .workflow_run.repository_id)] | length')
+            if [[ "$(./scripts/build-id.sh HEAD^1)" == "$id" ]]; then
+              mac=false; echo "Skipping the Mac build: same source as main."
+            elif [[ "$built" != 0 ]]; then
+              mac=false; echo "Skipping the Mac build: this source has already passed."
+            fi
+          fi
+          echo "id=$id" >> "$GITHUB_OUTPUT"
+          echo "mac=$mac" >> "$GITHUB_OUTPUT"
+          echo "Build ID $id, Mac build: $mac"
+  quick:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      attestations: read
+    steps:
+      - uses: actions/checkout@v7
+      - name: Controller tests
+        run: |
+          node --check TapeBar.spoon2/init.js
+          node Tests/hammerspoon-mock.test.cjs
+      # A helper built on the maintainer's Mac is allowed, and has no record.
+      - name: Build record of the committed helper
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh attestation verify TapeBar.spoon2/TapeBarHelper.app/Contents/MacOS/TapeBar --repo "$GITHUB_REPOSITORY" \
+            --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/ci.yml" --deny-self-hosted-runners; then
+            echo "::notice::The committed helper was built by GitHub Actions."
+          else
+            echo "::notice::The build record of the committed helper could not be verified. This is expected for a helper built on a Mac."
+          fi
+      - name: Committed helper matches the Spoon version
+        run: node scripts/check-helper.cjs
+  mac:
+    needs: plan
+    if: needs.plan.outputs.mac == 'true'
     runs-on: macos-15
     permissions:
       contents: read
@@ -15,10 +79,6 @@ jobs:
       attestations: write
     steps:
       - uses: actions/checkout@v7
-      - name: Controller tests
-        run: |
-          node --check TapeBar.spoon2/init.js
-          node Tests/hammerspoon-mock.test.cjs
       - name: Unit tests
         run: swift test
       - name: Build helper
@@ -37,18 +97,7 @@ jobs:
       - name: Upload helper
         uses: actions/upload-artifact@v7
         with:
-          name: TapeBarHelper
+          name: TapeBarHelper-${{ needs.plan.outputs.id }}
           path: ${{ runner.temp }}/TapeBarHelper.tar.gz
           if-no-files-found: error
           overwrite: true
-      # Last, so that a new version can be built here before its helper is committed.
-      - name: Committed helper is intact and matches the Spoon version
-        run: |
-          git checkout -- TapeBar.spoon2/TapeBarHelper.app
-          codesign --verify --strict TapeBar.spoon2/TapeBarHelper.app
-          version=$(node -p 'require("./TapeBar.spoon2/spoon.json").version')
-          actual=$(TapeBar.spoon2/TapeBarHelper.app/Contents/MacOS/TapeBar --version)
-          if [[ "$actual" != "TapeBar helper $version" ]]; then
-            echo "::error::The committed helper is '$actual', but the Spoon is $version. Run ./scripts/build.sh (local build) or ./scripts/fetch-helper.sh (GitHub build), then commit the helper."
-            exit 1
-          fi
